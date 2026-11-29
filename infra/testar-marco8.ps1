@@ -32,7 +32,7 @@ $resp = Join-Path $dir 'r.json'
 $comp = (Get-Date).ToString('yyyy-MM')
 
 function Chamar($metodo, $url, $corpo) {
-    $a = @('-s','-o',$resp,'-w','%{http_code}','-X',$metodo,$url,'-H',"Authorization: Bearer $env:TOKEN")
+    $a = @('-s','--max-time','180','-o',$resp,'-w','%{http_code}','-X',$metodo,$url,'-H',"Authorization: Bearer $env:TOKEN")
     if ($corpo) {
         $arq = Join-Path $dir 'c.json'
         [IO.File]::WriteAllText($arq, $corpo, [Text.UTF8Encoding]::new($false))
