@@ -20,7 +20,21 @@
 
     <properties>
         <java.version>21</java.version>
+        <oci.sdk.version>3.97.1</oci.sdk.version>
     </properties>
+
+    <!-- O BOM fixa a versao de todos os modulos da SDK de uma vez. -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-bom</artifactId>
+                <version>${oci.sdk.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
 
@@ -162,6 +176,21 @@
             <scope>test</scope>
         </dependency>
 
+
+        <!-- ========== Data lake (OCI Object Storage) ========== -->
+
+        <!-- A SDK 3.x nao escolhe cliente HTTP sozinha: e obrigatorio
+             declarar um. jersey3 e o do mundo Jakarta, que e o do Spring
+             Boot 4. O jersey (sem o 3) e Jakarta EE 8 e nao serve aqui. -->
+        <dependency>
+            <groupId>com.oracle.oci.sdk</groupId>
+            <artifactId>oci-java-sdk-common-httpclient-jersey3</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.oracle.oci.sdk</groupId>
+            <artifactId>oci-java-sdk-objectstorage</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

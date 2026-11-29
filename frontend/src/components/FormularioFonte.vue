@@ -11,28 +11,13 @@ import {
 import {
   criarFormularioFonte,
   validarFonte,
-  tiposFonte,
   esferasFonte,
-  possuiConjuntoDaFonte,
 } from '../services/fonteService'
 
 const props = defineProps({
-  fonte: {
-    type: Object,
-    default: null,
-  },
-  fontes: {
-    type: Array,
-    default: () => [],
-  },
-  conjuntos: {
-    type: Array,
-    default: () => [],
-  },
-  salvando: {
-    type: Boolean,
-    default: false,
-  },
+  fonte: { type: Object, default: null },
+  fontes: { type: Array, default: () => [] },
+  salvando: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['fechar', 'salvar', 'erro'])
@@ -41,17 +26,10 @@ const nomeInput = ref(null)
 const formularioElement = ref(null)
 const tentouSalvar = ref(false)
 const tocados = ref({})
-const formulario = ref({})
+const formulario = ref(criarFormularioFonte())
 
 const editando = computed(() => props.fonte?.id != null)
-const tiposConjunto = tiposFonte
-
-const esferas = computed(() => [
-  ...new Set([
-    ...esferasFonte,
-    ...(props.fonte?.esfera ? [props.fonte.esfera] : []),
-  ]),
-])
+const esferas = esferasFonte
 
 let elementoAnterior
 let overflowAnterior
@@ -67,33 +45,23 @@ watch(
 )
 
 const erros = computed(() =>
-  validarFonte(
-    formulario.value,
-    props.fontes,
-    props.fonte?.id,
-    props.conjuntos,
+  validarFonte(formulario.value, props.fontes, props.fonte?.id),
+)
+
+const errosVisiveis = computed(() =>
+  Object.entries(erros.value).filter(
+    ([campo]) => tentouSalvar.value || tocados.value[campo],
   ),
 )
 
-function possuiConjuntoCadastrado(nome) {
-  return possuiConjuntoDaFonte(
-    props.conjuntos,
-    props.fonte?.id,
-    nome,
-  )
-}
-
-function erroVisivel(campo) {
-  return Boolean(
-    (tentouSalvar.value || tocados.value[campo]) &&
-    erros.value[campo],
-  )
+function erroDe(campo) {
+  return (tentouSalvar.value || tocados.value[campo])
+    ? erros.value[campo]
+    : undefined
 }
 
 function fechar() {
-  if (!props.salvando) {
-    emit('fechar')
-  }
+  if (!props.salvando) emit('fechar')
 }
 
 async function salvar() {
@@ -102,10 +70,7 @@ async function salvar() {
   tentouSalvar.value = true
 
   if (Object.keys(erros.value).length) {
-    emit(
-      'erro',
-      [...new Set(Object.values(erros.value))].join(' '),
-    )
+    emit('erro', [...new Set(Object.values(erros.value))].join(' '))
 
     await nextTick()
 
@@ -116,16 +81,7 @@ async function salvar() {
     return
   }
 
-  const dados = {
-    ...formulario.value,
-    oferece: [...formulario.value.oferece],
-  }
-
-  if (editando.value) {
-    dados.id = props.fonte.id
-  }
-
-  emit('salvar', dados)
+  emit('salvar', { ...formulario.value })
 }
 
 function tratarTeclado(evento) {
@@ -140,13 +96,11 @@ function tratarTeclado(evento) {
   const elementos = Array.from(
     evento.currentTarget.querySelectorAll(
       'button:not([disabled]), input:not([disabled]), ' +
-      'select:not([disabled]), textarea:not([disabled]), ' +
-      '[tabindex="0"]',
+      'select:not([disabled]), textarea:not([disabled]), [tabindex="0"]',
     ),
   ).filter(
     (elemento) =>
-      !elemento.matches(':disabled') &&
-      elemento.getClientRects().length,
+      !elemento.matches(':disabled') && elemento.getClientRects().length,
   )
 
   const primeiro = elementos[0]
@@ -160,17 +114,12 @@ function tratarTeclado(evento) {
 
   if (
     evento.shiftKey &&
-    (
-      document.activeElement === primeiro ||
-      document.activeElement === evento.currentTarget
-    )
+    (document.activeElement === primeiro ||
+      document.activeElement === evento.currentTarget)
   ) {
     evento.preventDefault()
     ultimo.focus()
-  } else if (
-    !evento.shiftKey &&
-    document.activeElement === ultimo
-  ) {
+  } else if (!evento.shiftKey && document.activeElement === ultimo) {
     evento.preventDefault()
     primeiro.focus()
   }
@@ -207,7 +156,7 @@ onBeforeUnmount(() => {
         <header class="cadastros-modal-cabecalho">
           <div>
             <h2 id="titulo-formulario-fonte">
-              Nova fonte
+              {{ editando ? 'Editar fonte' : 'Nova fonte' }}
             </h2>
           </div>
 
@@ -234,26 +183,19 @@ onBeforeUnmount(() => {
         <form
           ref="formularioElement"
           novalidate
+          v-autorizado="'operar'"
           @submit.prevent="salvar"
-          v-autorizado="'gerir'"
         >
           <div class="cadastros-modal-conteudo">
             <p
               id="descricao-formulario-fonte"
               class="fonte-formulario-descricao"
             >
-              {{
-                editando
-                  ? 'Atualize as informações da fonte e os conjuntos que ela fornece.'
-                  : 'Informe o órgão de origem e selecione os conjuntos que ele fornece.'
-              }}
-              Nome e sigla são obrigatórios.
+              Quem produz o dado: o órgão ou a entidade de origem.
+              Os conjuntos que ela fornece são cadastrados na outra aba.
             </p>
 
-            <fieldset
-              class="fonte-formulario-campos"
-              :disabled="salvando"
-            >
+            <fieldset class="fonte-formulario-campos" :disabled="salvando">
               <div class="cadastros-campo">
                 <label for="fonte-nome">Nome da fonte</label>
 
@@ -263,128 +205,109 @@ onBeforeUnmount(() => {
                   v-model="formulario.nome"
                   type="text"
                   required
-                  maxlength="200"
-                  :class="{
-                    'fonte-campo--invalido': erroVisivel('nome'),
-                  }"
-                  :aria-invalid="erroVisivel('nome')"
-                  placeholder="Informe o nome do órgão ou instituição"
+                  maxlength="120"
+                  :class="{ 'fonte-campo--invalido': erroDe('nome') }"
+                  :aria-invalid="Boolean(erroDe('nome'))"
+                  aria-describedby="erro-fonte-nome"
+                  placeholder="Instituto Brasileiro do Meio Ambiente"
                   @blur="tocados.nome = true"
                 />
+
+                <p v-if="erroDe('nome')" id="erro-fonte-nome" class="fonte-erro-campo">
+                  {{ erroDe('nome') }}
+                </p>
               </div>
 
               <div class="cadastros-duas-colunas">
                 <div class="cadastros-campo">
-                  <label for="fonte-sigla">Sigla / órgão</label>
+                  <label for="fonte-sigla">Sigla</label>
 
                   <input
                     id="fonte-sigla"
                     v-model="formulario.sigla"
                     type="text"
                     required
-                    maxlength="30"
-                    :class="{
-                      'fonte-campo--invalido': erroVisivel('sigla'),
-                    }"
-                    :aria-invalid="erroVisivel('sigla')"
-                    placeholder="Informe a sigla"
+                    maxlength="20"
+                    :class="{ 'fonte-campo--invalido': erroDe('sigla') }"
+                    :aria-invalid="Boolean(erroDe('sigla'))"
+                    aria-describedby="erro-fonte-sigla"
+                    placeholder="IBAMA"
                     @blur="tocados.sigla = true"
                   />
+
+                  <p v-if="erroDe('sigla')" id="erro-fonte-sigla" class="fonte-erro-campo">
+                    {{ erroDe('sigla') }}
+                  </p>
                 </div>
 
                 <div class="cadastros-campo">
-                  <label for="fonte-esfera">
-                    Esfera <span>(opcional)</span>
-                  </label>
+                  <label for="fonte-esfera">Esfera</label>
 
                   <select
                     id="fonte-esfera"
                     v-model="formulario.esfera"
-                    :class="{
-                      'fonte-campo--invalido': erroVisivel('esfera'),
-                    }"
-                    :aria-invalid="erroVisivel('esfera')"
+                    :class="{ 'fonte-campo--invalido': erroDe('esfera') }"
+                    :aria-invalid="Boolean(erroDe('esfera'))"
+                    aria-describedby="erro-fonte-esfera"
                     @blur="tocados.esfera = true"
                   >
                     <option value="">Selecione</option>
 
                     <option
                       v-for="esfera in esferas"
-                      :key="esfera"
-                      :value="esfera"
+                      :key="esfera.valor"
+                      :value="esfera.valor"
                     >
-                      {{ esfera }}
+                      {{ esfera.nome }}
                     </option>
                   </select>
+
+                  <p v-if="erroDe('esfera')" id="erro-fonte-esfera" class="fonte-erro-campo">
+                    {{ erroDe('esfera') }}
+                  </p>
                 </div>
               </div>
 
-              <fieldset class="fonte-formulario-tipos">
-                <legend>
-                  Conjuntos que esta fonte fornece
-                </legend>
+              <div class="cadastros-campo">
+                <label for="fonte-url">
+                  Endereço oficial <span>(opcional)</span>
+                </label>
 
-                <p class="cadastros-ajuda">
-                  {{
-                    editando
-                      ? 'Tipos com conjuntos cadastrados devem permanecer selecionados.'
-                      : 'Você pode selecionar mais de um conjunto.'
-                  }}
+                <input
+                  id="fonte-url"
+                  v-model="formulario.url"
+                  type="url"
+                  maxlength="500"
+                  :class="{ 'fonte-campo--invalido': erroDe('url') }"
+                  :aria-invalid="Boolean(erroDe('url'))"
+                  aria-describedby="ajuda-fonte-url erro-fonte-url"
+                  placeholder="https://dadosabertos.ibama.gov.br"
+                  @blur="tocados.url = true"
+                />
+
+                <p id="ajuda-fonte-url" class="cadastros-ajuda">
+                  Onde o órgão publica o dado. Quem for atrás da próxima
+                  atualização começa por aqui.
                 </p>
 
-                <div class="fonte-formulario-opcoes">
-                  <label
-                    v-for="tipo in tiposConjunto"
-                    :key="tipo.nome"
-                    class="fonte-formulario-opcao"
-                    :class="{
-                      'fonte-formulario-opcao--selecionada':
-                        formulario.oferece.includes(tipo.nome),
-                    }"
-                  >
-                    <input
-                      v-model="formulario.oferece"
-                      type="checkbox"
-                      :value="tipo.nome"
-                      :disabled="possuiConjuntoCadastrado(tipo.nome)"
-                    />
-
-                    <span>{{ tipo.nome }}</span>
-
-                    <small>
-                      {{
-                        possuiConjuntoCadastrado(tipo.nome)
-                          ? 'Cadastrado'
-                          : tipo.indicadores
-                      }}
-                    </small>
-                  </label>
-                </div>
-
-                <p
-                  class="fonte-formulario-contagem"
-                  aria-live="polite"
-                >
-                  {{ formulario.oferece.length }}
-                  {{
-                    formulario.oferece.length === 1
-                      ? 'conjunto selecionado'
-                      : 'conjuntos selecionados'
-                  }}
+                <p v-if="erroDe('url')" id="erro-fonte-url" class="fonte-erro-campo">
+                  {{ erroDe('url') }}
                 </p>
-              </fieldset>
+              </div>
             </fieldset>
 
             <p
-              v-if="salvando"
-              class="cadastros-ajuda"
-              role="status"
+              v-if="tentouSalvar && errosVisiveis.length"
+              class="fonte-validacao-resumo"
+              role="alert"
             >
-              {{
-                editando
-                  ? 'Salvando alterações...'
-                  : 'Salvando fonte...'
-              }}
+              {{ errosVisiveis.length === 1
+                ? 'Um campo precisa de atenção antes de salvar.'
+                : `${errosVisiveis.length} campos precisam de atenção antes de salvar.` }}
+            </p>
+
+            <p v-if="salvando" class="cadastros-ajuda" role="status">
+              {{ editando ? 'Salvando alterações...' : 'Salvando fonte...' }}
             </p>
           </div>
 
@@ -403,13 +326,9 @@ onBeforeUnmount(() => {
               class="cadastros-botao cadastros-botao--principal"
               :disabled="salvando"
             >
-              {{
-                salvando
-                  ? 'Salvando...'
-                  : editando
-                    ? 'Salvar alterações'
-                    : 'Salvar fonte'
-              }}
+              {{ salvando
+                ? 'Salvando...'
+                : editando ? 'Salvar alterações' : 'Salvar fonte' }}
             </button>
           </footer>
         </form>

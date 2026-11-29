@@ -1,3 +1,5 @@
+import { ErroDeValidacao } from './requisicao'
+
 export function texto(valor) {
   return String(valor ?? '').trim()
 }
@@ -5,7 +7,7 @@ export function texto(valor) {
 export function normalizarBusca(valor) {
   return texto(valor)
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[̀-ͯ]/g, '')
     .toLocaleLowerCase('pt-BR')
 }
 
@@ -13,39 +15,13 @@ export function validarId(valor) {
   const id = Number(valor)
 
   if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new Error('Identificador de cadastro inválido.')
+    throw new ErroDeValidacao('Identificador de cadastro inválido.')
   }
 
   return id
 }
 
-export function mensagemErroCadastro(erro) {
-  const mensagem =
-    erro?.response?.data?.mensagem ||
-    erro?.response?.data?.message
-
-  if (typeof mensagem === 'string' && mensagem.trim()) {
-    return mensagem
-  }
-
-  if (erro?.code === 'ECONNABORTED') {
-    return 'O servidor demorou para responder. Tente novamente.'
-  }
-
-  if (erro?.request && !erro.response) {
-    return 'Não foi possível conectar ao backend.'
-  }
-
-  return erro?.message || 'Não foi possível concluir a operação.'
-}
-
-export function validarCampo(
-  erros,
-  campo,
-  valor,
-  limite,
-  obrigatorio = true,
-) {
+export function validarCampo(erros, campo, valor, limite, obrigatorio = true) {
   const dado = texto(valor)
 
   if (obrigatorio && !dado) {
@@ -55,24 +31,46 @@ export function validarCampo(
   }
 }
 
+// Erro de validacao nascido no front nao tem codigo de correlacao,
+// porque nao houve requisicao. O tipo e o que diz isso a quem exibe.
 export function exigirFormularioValido(erros) {
-  if (Object.keys(erros).length) {
-    throw new Error(Object.values(erros).join(' '))
+  const mensagens = Object.values(erros)
+
+  if (mensagens.length) {
+    throw new ErroDeValidacao(mensagens.join(' '))
   }
 }
 
-export function formatarDataCadastro(valor) {
-  const partes = String(valor ?? '')
-    .match(/^(\d{4})-(\d{2})-(\d{2})/)
+// O banco grava tudo em UTC (SYS_EXTRACT_UTC) e a API devolve o
+// instante em ISO-8601. Formatar sem converter faz um cadastro das 21h
+// aparecer no dia seguinte -- foi um dos defeitos do projeto anterior.
+// Sem timeZone explicito, o Intl usa o fuso de quem esta olhando.
+const formatoDataHora = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+})
 
-  return partes
-    ? `${partes[3]}/${partes[2]}/${partes[1]}`
-    : '—'
+const formatoData = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' })
+
+function instante(valor) {
+  if (!valor) return null
+
+  const data = new Date(valor)
+  return Number.isNaN(data.getTime()) ? null : data
+}
+
+export function formatarDataHora(valor) {
+  const data = instante(valor)
+  return data ? formatoDataHora.format(data) : '—'
+}
+
+export function formatarData(valor) {
+  const data = instante(valor)
+  return data ? formatoData.format(data) : '—'
 }
 
 export function quantidadeConjuntos(fonte, conjuntos) {
   return conjuntos.filter(
-    (conjunto) =>
-      String(conjunto.fonteId) === String(fonte.id),
+    (conjunto) => String(conjunto.fonteId) === String(fonte.id),
   ).length
 }

@@ -1,11 +1,14 @@
 import { ref } from 'vue'
+
 import { fonteService } from './fonteService'
-import { conjuntoService } from './conjuntoService'
-import { mensagemErroCadastro } from './cadastroService'
+import { conjuntoService, situacaoDe } from './conjuntoService'
+import { tipoConjuntoService } from './tipoConjuntoService'
+import { mensagemDeErro } from './erroApiService'
 
 export function criarControleCadastros() {
   const fontes = ref([])
   const conjuntos = ref([])
+  const tipos = ref([])
 
   const carregando = ref(false)
   const carregandoConjuntos = ref(false)
@@ -16,25 +19,16 @@ export function criarControleCadastros() {
   const salvandoFonte = ref(false)
   const salvandoConjunto = ref(false)
 
-  const erroSalvarFonte = ref('')
-  const erroSalvarConjunto = ref('')
-
-  const alterandoStatus = ref(false)
-  const erroAlterarStatus = ref('')
+  const alterandoSituacao = ref(false)
 
   const feedback = ref(null)
 
-  let leituraFontes = null
-  let leituraConjuntos = null
+  const leituras = { fontes: null, conjuntos: null, tipos: null }
   let destruido = false
   let sequencia = 0
 
   function notificar(mensagem, tipo = 'sucesso') {
-    feedback.value = {
-      id: ++sequencia,
-      mensagem,
-      tipo,
-    }
+    feedback.value = { id: ++sequencia, mensagem, tipo }
   }
 
   function substituir(lista, item) {
@@ -42,237 +36,176 @@ export function criarControleCadastros() {
       (atual) => String(atual.id) === String(item.id),
     )
 
-    if (indice === -1) {
-      lista.value.push(item)
-    } else {
-      lista.value.splice(indice, 1, item)
-    }
+    if (indice === -1) lista.value.push(item)
+    else lista.value.splice(indice, 1, item)
   }
 
-  async function ler(service, lista, ocupado, falha, tipo) {
+  async function ler(chave, service, lista, ocupado, falha) {
     if (destruido) return
 
-    if (tipo === 'fontes') {
-      leituraFontes?.abort()
-    } else {
-      leituraConjuntos?.abort()
-    }
+    leituras[chave]?.abort()
 
     const controle = new AbortController()
+    leituras[chave] = controle
 
-    if (tipo === 'fontes') {
-      leituraFontes = controle
-    } else {
-      leituraConjuntos = controle
-    }
-
-    ocupado.value = true
-    falha.value = ''
+    if (ocupado) ocupado.value = true
+    if (falha) falha.value = ''
 
     try {
-      const dados = await service.listar({
-        signal: controle.signal,
-      })
+      const dados = await service.listar({ signal: controle.signal })
 
-      if (!destruido && !controle.signal.aborted) {
-        lista.value = dados
-      }
-    } catch (erroConsulta) {
-      if (!destruido && !controle.signal.aborted) {
-        falha.value = mensagemErroCadastro(erroConsulta)
-        notificar(falha.value, 'erro')
-      }
+      if (!destruido && !controle.signal.aborted) lista.value = dados
+    } catch (problema) {
+      if (destruido || controle.signal.aborted) return
+
+      const mensagem = mensagemDeErro(problema)
+
+      if (falha) falha.value = mensagem
+      notificar(mensagem, 'erro')
     } finally {
-      const consultaAtual = tipo === 'fontes'
-        ? leituraFontes
-        : leituraConjuntos
-
-      if (!destruido && consultaAtual === controle) {
+      if (!destruido && leituras[chave] === controle && ocupado) {
         ocupado.value = false
       }
     }
   }
 
   function carregarFontes() {
-    return ler(
-      fonteService,
-      fontes,
-      carregando,
-      erro,
-      'fontes',
-    )
+    return ler('fontes', fonteService, fontes, carregando, erro)
   }
 
   function carregarConjuntos() {
     return ler(
+      'conjuntos',
       conjuntoService,
       conjuntos,
       carregandoConjuntos,
       erroConjuntos,
-      'conjuntos',
     )
   }
 
-  async function salvar(
-    service,
-    lista,
-    ocupado,
-    falha,
-    dados,
-    nome,
-  ) {
-    if (
-      destruido ||
-      ocupado.value ||
-      alterandoStatus.value
-    ) {
-      return false
-    }
+  // Sem os tipos nao da para cadastrar conjunto nenhum, entao a falha
+  // aqui aparece no mesmo lugar da falha de conjuntos.
+  function carregarTipos() {
+    return ler('tipos', tipoConjuntoService, tipos, null, erroConjuntos)
+  }
 
-    ocupado.value = true
-    falha.value = ''
+  function ocupado() {
+    return (
+      salvandoFonte.value ||
+      salvandoConjunto.value ||
+      alterandoSituacao.value
+    )
+  }
+
+  async function executar(bandeira, acao, aoConcluir) {
+    if (destruido || ocupado()) return false
+
+    bandeira.value = true
 
     try {
-      const registro = await service.salvar(dados)
+      const registro = await acao()
 
       if (destruido) return false
 
-      substituir(lista, registro)
-
-      const acao = dados.id == null
-        ? 'cadastrad'
-        : 'atualizad'
-
-      const terminacao = nome === 'Fonte' ? 'a' : 'o'
-
-      notificar(
-        `${nome} ${acao}${terminacao} com sucesso.`,
-      )
-
+      aoConcluir(registro)
       return true
-    } catch (erroSalvar) {
-      if (!destruido) {
-        falha.value = mensagemErroCadastro(erroSalvar)
-        notificar(falha.value, 'erro')
-      }
-
+    } catch (problema) {
+      if (!destruido) notificar(mensagemDeErro(problema), 'erro')
       return false
     } finally {
-      ocupado.value = false
+      bandeira.value = false
     }
   }
 
   function salvarFonte(dados) {
-    return salvar(
-      fonteService,
-      fontes,
+    return executar(
       salvandoFonte,
-      erroSalvarFonte,
-      dados,
-      'Fonte',
+      () => fonteService.salvar(dados, fontes.value),
+      (registro) => {
+        substituir(fontes, registro)
+        notificar(
+          dados.id == null
+            ? `Fonte ${registro.sigla} cadastrada.`
+            : `Fonte ${registro.sigla} atualizada.`,
+        )
+      },
     )
   }
 
   function salvarConjunto(dados) {
-    return salvar(
-      conjuntoService,
-      conjuntos,
+    return executar(
       salvandoConjunto,
-      erroSalvarConjunto,
-      dados,
-      'Conjunto',
+      () =>
+        conjuntoService.salvar(
+          dados,
+          fontes.value,
+          tipos.value,
+          conjuntos.value,
+        ),
+      (registro) => {
+        substituir(conjuntos, registro)
+        notificar(
+          dados.id == null
+            ? `Conjunto "${registro.nome}" cadastrado.`
+            : `Conjunto "${registro.nome}" atualizado.`,
+        )
+      },
     )
   }
 
-  async function alterar(service, lista, registro, nome) {
-    if (
-      destruido ||
-      alterandoStatus.value ||
-      salvandoFonte.value ||
-      salvandoConjunto.value
-    ) {
-      return false
-    }
+  function alterarSituacaoFonte(fonte) {
+    return executar(
+      alterandoSituacao,
+      () => fonteService.alterarSituacao(fonte),
+      (registro) => {
+        substituir(fontes, registro)
+        notificar(
+          registro.ativa
+            ? `Fonte ${registro.sigla} reativada.`
+            : `Fonte ${registro.sigla} desativada.`,
+        )
+      },
+    )
+  }
 
-    alterandoStatus.value = true
-    erroAlterarStatus.value = ''
-
-    try {
-      const atualizado = await service.alterarStatus(registro)
-
-      if (destruido) return false
-
-      substituir(lista, atualizado)
-
-      const acao = registro.ativo
-        ? 'desativad'
-        : 'reativad'
-
-      const terminacao = nome === 'Fonte' ? 'a' : 'o'
-
-      notificar(
-        `${nome} ${acao}${terminacao} com sucesso.`,
-      )
-
-      return true
-    } catch (erroStatus) {
-      if (!destruido) {
-        erroAlterarStatus.value =
-          mensagemErroCadastro(erroStatus)
-
-        notificar(erroAlterarStatus.value, 'erro')
-      }
-
-      return false
-    } finally {
-      alterandoStatus.value = false
-    }
+  function alterarSituacaoConjunto(conjunto, situacao) {
+    return executar(
+      alterandoSituacao,
+      () => conjuntoService.alterarSituacao(conjunto, situacao),
+      (registro) => {
+        substituir(conjuntos, registro)
+        notificar(
+          `Conjunto "${registro.nome}" agora está ` +
+          `${situacaoDe(registro.situacao).nome.toLowerCase()}.`,
+        )
+      },
+    )
   }
 
   function destruir() {
     destruido = true
-    leituraFontes?.abort()
-    leituraConjuntos?.abort()
+    Object.values(leituras).forEach((controle) => controle?.abort())
   }
 
   return {
     fontes,
     conjuntos,
+    tipos,
     carregando,
     carregandoConjuntos,
     erro,
     erroConjuntos,
     salvandoFonte,
     salvandoConjunto,
-    erroSalvarFonte,
-    erroSalvarConjunto,
-    alterandoStatus,
-    erroAlterarStatus,
+    alterandoSituacao,
     feedback,
     carregarFontes,
     carregarConjuntos,
+    carregarTipos,
     salvarFonte,
     salvarConjunto,
-
-    alterarStatusFonte: (fonte) =>
-      alterar(fonteService, fontes, fonte, 'Fonte'),
-
-    alterarStatusConjunto: (conjunto) =>
-      alterar(
-        conjuntoService,
-        conjuntos,
-        conjunto,
-        'Conjunto',
-      ),
-
-    limparErroFonte: () => {
-      erroSalvarFonte.value = ''
-    },
-
-    limparErroConjunto: () => {
-      erroSalvarConjunto.value = ''
-    },
-
+    alterarSituacaoFonte,
+    alterarSituacaoConjunto,
     destruir,
   }
 }

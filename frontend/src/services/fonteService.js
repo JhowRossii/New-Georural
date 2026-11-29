@@ -1,95 +1,148 @@
 import api from './api'
-import { texto, validarId, validarCampo, exigirFormularioValido } from './cadastroService'
 
-export const esferasFonte = ['Federal', 'Estadual', 'Municipal', 'Outra']
+import {
+  texto,
+  validarId,
+  validarCampo,
+  exigirFormularioValido,
+} from './cadastroService'
 
-export const tiposFonte = [
-  { nome: 'Imóvel rural (perímetro)', icone: '🏞️', indicadores: 'Base · todos' },
-  { nome: 'APP declarada', icone: '💧', indicadores: 'IAPP · ICV' },
-  { nome: 'Reserva Legal declarada', icone: '🌿', indicadores: 'IRL' },
-  { nome: 'Vegetação nativa', icone: '🌳', indicadores: 'ICV · IAPP' },
-  { nome: 'Limites de biomas', icone: '🌎', indicadores: 'IRL' },
-  { nome: 'Áreas protegidas e territórios especiais', icone: '🛡️', indicadores: 'ISAP' },
-  { nome: 'Embargos ambientais', icone: '⛔', indicadores: 'IAE' },
-  { nome: 'Desmatamento', icone: '🪓', indicadores: 'IDesmat' },
-  { nome: 'Focos de calor', icone: '🔥', indicadores: 'IFC' },
-  { nome: 'Malha municipal', icone: '🗺️', indicadores: 'Agregação' },
+// Os quatro valores sao os mesmos do CHECK ck_fonte_esfera. Se um dia
+// entrar um quinto no banco, ele entra aqui tambem -- e o back recusa
+// qualquer outro, entao a tela nao consegue inventar valor.
+export const esferasFonte = [
+  { valor: 'FEDERAL', nome: 'Federal' },
+  { valor: 'ESTADUAL', nome: 'Estadual' },
+  { valor: 'MUNICIPAL', nome: 'Municipal' },
+  { valor: 'PRIVADA', nome: 'Privada' },
 ]
 
-export const camposFonte = [
-  { chave: 'nome', titulo: 'Nome da fonte', limite: 120, obrigatorio: true },
-  { chave: 'sigla', titulo: 'Sigla / órgão', limite: 20, obrigatorio: true },
-  { chave: 'esfera', titulo: 'Esfera', limite: 20, obrigatorio: false },
-]
+export function rotuloEsfera(valor) {
+  return esferasFonte.find((item) => item.valor === valor)?.nome ?? '—'
+}
 
 export function criarFormularioFonte(fonte = null) {
   return {
+    id: fonte?.id ?? null,
     nome: fonte?.nome ?? '',
     sigla: fonte?.sigla ?? '',
     esfera: fonte?.esfera ?? '',
-    orgao: fonte?.orgao ?? null,
-    descricao: fonte?.descricao ?? null,
-    oferece: Array.isArray(fonte?.oferece) ? [...fonte.oferece] : [],
+    url: fonte?.url ?? '',
   }
 }
 
-export function validarFonte(dados, fontes = [], id = null, conjuntos = []) {
-  const erros = {}
-  for (const campo of camposFonte) validarCampo(erros, campo.chave, dados[campo.chave], campo.limite, campo.obrigatorio)
-  for (const campo of ['nome', 'sigla']) {
-    if (fontes.some((f) => String(f.id) !== String(id) && texto(f[campo]).toLocaleLowerCase('pt-BR') === texto(dados[campo]).toLocaleLowerCase('pt-BR'))) {
-      erros[campo] = `Já existe uma fonte com ${campo === 'nome' ? 'esse nome' : 'essa sigla'}.`
+// A URL e opcional: nem toda fonte publica num endereco so. Mas se
+// vier, tem que ser um endereco de verdade -- guardar lixo aqui seria
+// documentar origem errada, que e justamente o que a US quer evitar.
+function validarUrl(erros, valor) {
+  const endereco = texto(valor)
+  if (!endereco) return
+
+  if (endereco.length > 500) {
+    erros.url = 'Utilize no máximo 500 caracteres.'
+    return
+  }
+
+  try {
+    const url = new URL(endereco)
+
+    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) {
+      throw new Error('protocolo')
     }
+
+    if (url.username || url.password) {
+      erros.url = 'Não inclua usuário e senha no endereço.'
+    }
+  } catch {
+    erros.url = 'Informe um endereço começando com http:// ou https://.'
   }
-  if (!Array.isArray(dados.oferece) || dados.oferece.some((nome) => !tiposFonte.some((tipo) => tipo.nome === nome))) {
-    erros.oferece = 'Selecione apenas conjuntos da lista.'
-  } else if (new Set(dados.oferece).size !== dados.oferece.length) {
-    erros.oferece = 'Não repita os conjuntos selecionados.'
+}
+
+export function validarFonte(dados, fontes = [], id = null) {
+  const erros = {}
+
+  validarCampo(erros, 'nome', dados.nome, 120, true)
+  validarCampo(erros, 'sigla', dados.sigla, 20, true)
+
+  if (!esferasFonte.some((item) => item.valor === dados.esfera)) {
+    erros.esfera = 'Selecione a esfera da fonte.'
   }
-  if (Array.isArray(dados.oferece) && conjuntos.some((conjunto) =>
-    id != null && String(conjunto.fonteId) === String(id) && !dados.oferece.includes(conjunto.nome),
-  )) {
-    erros.oferece = 'Mantenha selecionados os tipos que possuem conjuntos cadastrados.'
+
+  validarUrl(erros, dados.url)
+
+  // uk_fonte_nome e o que o banco garante. Conferir aqui tambem evita
+  // mandar o usuario bater num 409 para descobrir.
+  const nome = texto(dados.nome).toLocaleLowerCase('pt-BR')
+
+  if (
+    nome &&
+    fontes.some(
+      (fonte) =>
+        String(fonte.id) !== String(id) &&
+        texto(fonte.nome).toLocaleLowerCase('pt-BR') === nome,
+    )
+  ) {
+    erros.nome = 'Já existe uma fonte cadastrada com esse nome.'
   }
+
   return erros
 }
 
-export function possuiConjuntoDaFonte(conjuntos, fonteId, nome) {
-  return fonteId != null && conjuntos.some((conjunto) =>
-    String(conjunto.fonteId) === String(fonteId) && conjunto.nome === nome,
-  )
-}
+export function prepararFonte(dados, fontes = []) {
+  exigirFormularioValido(validarFonte(dados, fontes, dados.id))
 
-export function prepararFonte(dados) {
-  exigirFormularioValido(validarFonte(dados))
   return {
-    nome: texto(dados.nome), sigla: texto(dados.sigla).toUpperCase(), orgao: texto(dados.orgao) || null,
-    esfera: texto(dados.esfera) || null, descricao: texto(dados.descricao) || null, oferece: [...dados.oferece],
+    nome: texto(dados.nome),
+    sigla: texto(dados.sigla).toUpperCase(),
+    esfera: dados.esfera,
+    url: texto(dados.url) || null,
   }
 }
 
 export function adaptarFonte(dado) {
-  if (!dado || typeof dado.ativo !== 'boolean') throw new Error('A API retornou uma fonte inválida.')
-  return { ...dado, id: validarId(dado.id), cadastradoEm: dado.dataCadastro }
+  if (!dado || typeof dado.ativa !== 'boolean') {
+    throw new Error('A API retornou uma fonte inválida.')
+  }
+
+  return {
+    id: validarId(dado.id),
+    nome: texto(dado.nome),
+    sigla: texto(dado.sigla),
+    esfera: texto(dado.esfera),
+    url: dado.url ?? null,
+    ativa: dado.ativa,
+    cadastradaPor: texto(dado.cadastradaPor) || '—',
+    cadastradaEm: dado.cadastradaEm ?? null,
+  }
 }
 
 export const fonteService = {
   async listar({ signal } = {}) {
-    const { data } = await api.get('/api/fontes', { signal })
-    if (!Array.isArray(data)) throw new Error('A API retornou uma lista de fontes inválida.')
+    const { data } = await api.get('/api/v1/fontes', { signal })
+
+    if (!Array.isArray(data)) {
+      throw new Error('A API retornou uma lista de fontes inválida.')
+    }
+
     return data.map(adaptarFonte)
   },
-  async salvar(dados) {
-    const payload = prepararFonte(dados)
+
+  async salvar(dados, fontes = []) {
+    const corpo = prepararFonte(dados, fontes)
+
     const { data } = dados.id == null
-      ? await api.post('/api/fontes', payload)
-      : await api.put(`/api/fontes/${validarId(dados.id)}`, payload)
+      ? await api.post('/api/v1/fontes', corpo)
+      : await api.put(`/api/v1/fontes/${validarId(dados.id)}`, corpo)
+
     return adaptarFonte(data)
   },
-  async alterarStatus(fonte) {
-    const id = validarId(fonte.id)
-    if (fonte.ativo) { await api.delete(`/api/fontes/${id}`); return { ...fonte, ativo: false } }
-    const { data } = await api.patch(`/api/fontes/${id}/reativar`)
+
+  async alterarSituacao(fonte) {
+    const { data } = await api.patch(
+      `/api/v1/fontes/${validarId(fonte.id)}/situacao`,
+      { ativa: !fonte.ativa },
+    )
+
     return adaptarFonte(data)
   },
 }

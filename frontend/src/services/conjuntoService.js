@@ -7,533 +7,242 @@ import {
   exigirFormularioValido,
 } from './cadastroService'
 
-import { tiposConjunto } from './catalogoConjuntoService'
+// Todas as listas abaixo espelham os CHECK da V003. O back recusa
+// qualquer valor fora delas, entao a tela nao tem como inventar um.
 
 export const periodicidades = [
-  { valor: '', nome: 'Não informada' },
   { valor: 'DIARIA', nome: 'Diária' },
   { valor: 'SEMANAL', nome: 'Semanal' },
   { valor: 'MENSAL', nome: 'Mensal' },
   { valor: 'TRIMESTRAL', nome: 'Trimestral' },
   { valor: 'ANUAL', nome: 'Anual' },
   { valor: 'SOB_DEMANDA', nome: 'Sob demanda' },
-  { valor: 'UNICA', nome: 'Única' },
+  { valor: 'UNICA', nome: 'Carga única' },
 ]
 
-export const sistemasReferencia = [
-  { valor: 'EPSG:4674', nome: 'SIRGAS 2000 (EPSG:4674)' },
-  {
-    valor: 'EPSG:31982',
-    nome: 'SIRGAS 2000 / UTM 22S (EPSG:31982)',
-  },
-  { valor: 'EPSG:4326', nome: 'WGS 84 (EPSG:4326)' },
-  { valor: 'EPSG:4618', nome: 'SAD 69 (EPSG:4618)' },
+export const formasDeEntrada = [
+  { valor: 'UPLOAD', nome: 'Upload', ajuda: 'Alguém envia o arquivo pelo portal.' },
+  { valor: 'API', nome: 'API', ajuda: 'O sistema busca sozinho no endereço da fonte.' },
+  { valor: 'AMBOS', nome: 'Ambos', ajuda: 'Busca sozinho e aceita envio manual.' },
 ]
 
 export const coberturas = [
-  'Brasil',
-  'Paraná',
-  'Região Sul',
-  'Municipal',
-  'Outro',
+  { valor: 'NACIONAL', nome: 'Nacional' },
+  { valor: 'ESTADUAL', nome: 'Estadual' },
+  { valor: 'MUNICIPAL', nome: 'Municipal' },
 ]
 
-export const formatosApi = [
-  'GeoJSON',
-  'WFS / GML',
-  'Shapefile (.zip)',
+export const sistemasReferencia = [
+  { valor: 4674, nome: 'SIRGAS 2000 (EPSG:4674)' },
+  { valor: 31982, nome: 'SIRGAS 2000 / UTM 22S (EPSG:31982)' },
+  { valor: 4326, nome: 'WGS 84 (EPSG:4326)' },
+  { valor: 4618, nome: 'SAD 69 (EPSG:4618)' },
 ]
 
-export const camposConjunto = [
-  {
-    chave: 'fonteId',
-    titulo: 'Fonte',
-    tipo: 'select',
-    obrigatorio: true,
-  },
-  {
-    chave: 'nome',
-    titulo: 'Nome do conjunto',
-    limite: 160,
-    obrigatorio: true,
-  },
-  {
-    chave: 'tipoCamada',
-    titulo: 'Tipo de camada',
-    limite: 30,
-    obrigatorio: true,
-  },
-  {
-    chave: 'srs',
-    titulo: 'Sistema de referência (EPSG)',
-    tipo: 'number',
-    obrigatorio: true,
-  },
-  {
-    chave: 'competencia',
-    titulo: 'Competência',
-    limite: 20,
-    obrigatorio: false,
-    ajuda: 'Informação pertencente à versão do conjunto.',
-  },
-  {
-    chave: 'cobertura',
-    titulo: 'Cobertura',
-    limite: 30,
-    obrigatorio: true,
-  },
-  {
-    chave: 'periodicidade',
-    titulo: 'Periodicidade',
-    tipo: 'select',
-    obrigatorio: false,
-    opcoes: periodicidades,
-  },
-  {
-    chave: 'descricao',
-    titulo: 'Descrição',
-    tipo: 'textarea',
-    limite: 400,
-    obrigatorio: false,
-  },
-  {
-    chave: 'esquemaTecnico',
-    titulo: 'Esquema técnico (JSON)',
-    tipo: 'textarea',
-    limite: 20000,
-    obrigatorio: false,
-    ajuda: 'O backend utiliza o esquema do tipo cadastrado.',
-  },
+export const formatosDeApi = [
+  { valor: 'GEOJSON', nome: 'GeoJSON' },
+  { valor: 'JSON', nome: 'JSON' },
+  { valor: 'CSV', nome: 'CSV' },
+  { valor: 'WFS', nome: 'WFS / GML' },
 ]
+
+// Dois estados: o cadastro nao passa por aprovacao. O conjunto nasce
+// valendo e arquivar e como aposenta-lo sem apagar nada.
+export const situacoes = [
+  { valor: 'ATIVO', nome: 'Em uso', tom: 'sucesso' },
+  { valor: 'ARQUIVADO', nome: 'Arquivado', tom: 'inativo' },
+]
+
+const transicoes = {
+  ATIVO: ['ARQUIVADO'],
+  ARQUIVADO: ['ATIVO'],
+}
+
+export function situacaoDe(valor) {
+  return situacoes.find((item) => item.valor === valor)
+    ?? { valor, nome: valor || '—', tom: 'neutro' }
+}
+
+export function destinosDaSituacao(valor) {
+  return (transicoes[valor] ?? []).map(situacaoDe)
+}
+
+export function aceitaApi(formaEntrada) {
+  return formaEntrada === 'API' || formaEntrada === 'AMBOS'
+}
 
 function mesmoId(a, b) {
   return a != null && b != null && String(a) === String(b)
 }
 
-function normalizar(valor) {
-  return texto(valor).toLocaleLowerCase('pt-BR')
-}
+// Um conjunto e o par fonte + tipo. O banco garante isso com
+// uk_conjunto_fonte_tipo; aqui so antecipamos o aviso.
+export function tiposDisponiveis(tipos, conjuntos, fonteId, emEdicao = null) {
+  if (fonteId == null || fonteId === '') return []
 
-export function criarFormularioConjunto(
-  conjunto = null,
-  fonteId = '',
-) {
-  const cobertura = conjunto?.cobertura ?? ''
-  const padronizada =
-    cobertura !== 'Outro' && coberturas.includes(cobertura)
-
-  return {
-    fonteId: conjunto?.fonteId ?? fonteId ?? '',
-    nome: conjunto?.nome ?? '',
-    srs: conjunto?.srs == null
-      ? ''
-      : `EPSG:${String(conjunto.srs).replace(/^EPSG:/i, '')}`,
-    cobertura: cobertura
-      ? padronizada ? cobertura : 'Outro'
-      : '',
-    coberturaPersonalizada: padronizada ? '' : cobertura,
-    periodicidade: conjunto?.periodicidade ?? '',
-    upload: conjunto?.upload ?? true,
-    api: conjunto?.api ?? false,
-    endpoint: conjunto?.endpoint ?? '',
-    formatoApi: conjunto?.formatoApi ?? 'GeoJSON',
-    autenticacao: '',
-    autenticacaoConfigurada:
-      conjunto?.autenticacaoConfigurada ?? false,
-    tipoCamada: conjunto?.tipoCamada,
-    descricao: conjunto?.descricao,
-    esquemaTecnico: conjunto?.esquemaTecnico,
-    competencia: conjunto?.competencia,
-  }
-}
-
-export function conjuntosFornecidos(
-  fonte,
-  conjuntoEmEdicao = null,
-  catalogo = tiposConjunto,
-  conjuntos = [],
-) {
-  if (!fonte?.ativo) return []
-
-  if (
-    conjuntoEmEdicao &&
-    mesmoId(conjuntoEmEdicao.fonteId, fonte.id)
-  ) {
-    return [conjuntoEmEdicao.nome]
-  }
-
-  return catalogo
-    .filter(tipo =>
-      !conjuntos.some(conjunto =>
-        mesmoId(conjunto.fonteId, fonte.id) &&
-        (
-          conjunto.tipoCamada === tipo.codigo ||
-          normalizar(conjunto.nome) === normalizar(tipo.nome)
-        ),
+  return tipos.filter(
+    (tipo) =>
+      mesmoId(tipo.id, emEdicao?.tipoId) ||
+      !conjuntos.some(
+        (conjunto) =>
+          mesmoId(conjunto.fonteId, fonteId) &&
+          mesmoId(conjunto.tipoId, tipo.id),
       ),
-    )
-    .map(tipo => tipo.nome)
-}
-
-export function selecoesFormularioConjunto(
-  fontes,
-  fonte,
-  conjuntoEmEdicao = null,
-  catalogo = tiposConjunto,
-  conjuntos = [],
-) {
-  return [
-    {
-      chave: 'fonteId',
-      titulo: 'Fonte',
-      opcoes: fontes
-        .filter(item => item.ativo)
-        .map(item => ({
-          valor: item.id,
-          nome: `${item.sigla} — ${item.nome}`,
-        })),
-      ajuda: 'Selecione uma fonte ativa.',
-    },
-    {
-      chave: 'nome',
-      titulo: 'Conjunto',
-      opcoes: conjuntosFornecidos(
-        fonte,
-        conjuntoEmEdicao,
-        catalogo,
-        conjuntos,
-      ).map(nome => ({ valor: nome, nome })),
-      ajuda: conjuntoEmEdicao
-        ? 'A fonte e o tipo existentes devem ser preservados.'
-        : 'Tipos disponíveis para cadastro nesta fonte.',
-    },
-    {
-      chave: 'srs',
-      titulo: 'Sistema de referência',
-      opcoes: sistemasReferencia,
-    },
-    {
-      chave: 'cobertura',
-      titulo: 'Cobertura',
-      opcoes: coberturas.map(nome => ({ valor: nome, nome })),
-    },
-    {
-      chave: 'periodicidade',
-      titulo: 'Periodicidade',
-      opcoes: periodicidades.filter(item => item.valor),
-      ajuda: 'Frequência de atualização dos dados da fonte.',
-    },
-  ]
-}
-
-function validarEntrada(dados) {
-  const erros = {}
-
-  if (
-    typeof dados.upload !== 'boolean' ||
-    typeof dados.api !== 'boolean' ||
-    (!dados.upload && !dados.api)
-  ) {
-    erros.entrada = 'Selecione Upload, API ou ambas as opções.'
-  }
-
-  if (!dados.api) return erros
-
-  const endpoint = texto(dados.endpoint)
-
-  try {
-    const url = new URL(endpoint)
-
-    if (
-      !['http:', 'https:'].includes(url.protocol) ||
-      !url.hostname ||
-      url.username ||
-      url.password ||
-      endpoint.length > 500
-    ) {
-      throw new Error('Endpoint inválido.')
-    }
-  } catch {
-    erros.endpoint =
-      'Informe uma URL HTTP ou HTTPS válida, sem usuário e senha, com até 500 caracteres.'
-  }
-
-  if (!formatosApi.includes(dados.formatoApi)) {
-    erros.formatoApi = 'Selecione um formato válido.'
-  }
-
-  if (
-    dados.autenticacao != null &&
-    (
-      typeof dados.autenticacao !== 'string' ||
-      dados.autenticacao.length > 4000
-    )
-  ) {
-    erros.autenticacao =
-      'A autenticação deve ter até 4000 caracteres.'
-  }
-
-  return erros
-}
-
-export function validarFormularioConjunto(
-  dados,
-  fontes = [],
-  conjuntos = [],
-  conjuntoEmEdicao = null,
-  catalogo = tiposConjunto,
-) {
-  const erros = {}
-
-  const fonte = fontes.find(item =>
-    mesmoId(item.id, dados.fonteId) && item.ativo,
   )
+}
+
+export function nomeSugerido(tipo, fonte) {
+  if (!tipo) return ''
+  return fonte?.sigla ? `${tipo.nome} — ${fonte.sigla}` : tipo.nome
+}
+
+export function criarFormularioConjunto(conjunto = null, fonteId = '') {
+  return {
+    id: conjunto?.id ?? null,
+    fonteId: conjunto?.fonteId ?? fonteId ?? '',
+    tipoId: conjunto?.tipoId ?? '',
+    nome: conjunto?.nome ?? '',
+    descricao: conjunto?.descricao ?? '',
+    srs: conjunto?.srs ?? 4674,
+    cobertura: conjunto?.cobertura ?? 'NACIONAL',
+    periodicidade: conjunto?.periodicidade ?? 'SOB_DEMANDA',
+    formaEntrada: conjunto?.formaEntrada ?? 'UPLOAD',
+    apiEndpoint: conjunto?.apiEndpoint ?? '',
+    apiFormato: conjunto?.apiFormato ?? 'GEOJSON',
+  }
+}
+
+function validarEntrada(erros, dados) {
+  if (!formasDeEntrada.some((item) => item.valor === dados.formaEntrada)) {
+    erros.formaEntrada = 'Escolha como o dado vai chegar.'
+    return
+  }
+
+  if (!aceitaApi(dados.formaEntrada)) return
+
+  const endereco = texto(dados.apiEndpoint)
+
+  if (!endereco) {
+    erros.apiEndpoint = 'Informe o endereço de onde o dado será buscado.'
+  } else if (endereco.length > 500) {
+    erros.apiEndpoint = 'Utilize no máximo 500 caracteres.'
+  } else {
+    try {
+      const url = new URL(endereco)
+
+      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) {
+        throw new Error('protocolo')
+      }
+
+      if (url.username || url.password) {
+        erros.apiEndpoint =
+          'Não coloque usuário e senha no endereço; eles ficariam gravados em texto puro.'
+      }
+    } catch {
+      erros.apiEndpoint = 'Informe um endereço começando com http:// ou https://.'
+    }
+  }
+
+  if (!formatosDeApi.some((item) => item.valor === dados.apiFormato)) {
+    erros.apiFormato = 'Selecione o formato que a API devolve.'
+  }
+}
+
+export function validarConjunto(dados, fontes = [], tipos = [], conjuntos = []) {
+  const erros = {}
+
+  const fonte = fontes.find((item) => mesmoId(item.id, dados.fonteId))
 
   if (!fonte) {
-    erros.fonteId = 'Selecione uma fonte ativa.'
+    erros.fonteId = 'Selecione a fonte que produz este dado.'
+  } else if (!fonte.ativa) {
+    erros.fonteId = 'Essa fonte está desativada. Reative-a antes de usá-la.'
   }
 
-  if (
-    conjuntoEmEdicao &&
-    !mesmoId(dados.fonteId, conjuntoEmEdicao.fonteId)
-  ) {
-    erros.fonteId =
-      'A fonte não pode ser alterada. Cadastre outro conjunto.'
+  if (!tipos.some((item) => mesmoId(item.id, dados.tipoId))) {
+    erros.tipoId = 'Selecione o tipo de camada.'
   }
-
-  const disponiveis = conjuntosFornecidos(
-    fonte,
-    conjuntoEmEdicao,
-    catalogo,
-    conjuntos,
-  )
-
-  if (!texto(dados.nome)) {
-    erros.nome = 'Selecione um conjunto.'
-  } else if (fonte && !disponiveis.includes(dados.nome)) {
-    erros.nome = 'Selecione um tipo disponível para esta fonte.'
-  }
-
-  if (
-    conjuntos.some(item =>
-      !mesmoId(item.id, conjuntoEmEdicao?.id) &&
-      mesmoId(item.fonteId, dados.fonteId) &&
-      normalizar(item.nome) === normalizar(dados.nome),
-    )
-  ) {
-    erros.nome = 'Esse conjunto já está cadastrado para a fonte.'
-  }
-
-  if (!sistemasReferencia.some(item => item.valor === dados.srs)) {
-    erros.srs = 'Selecione um sistema de referência válido.'
-  }
-
-  if (!coberturas.includes(dados.cobertura)) {
-    erros.cobertura = 'Selecione a cobertura do conjunto.'
-  }
-
-  if (dados.cobertura === 'Outro') {
-    validarCampo(
-      erros,
-      'coberturaPersonalizada',
-      dados.coberturaPersonalizada,
-      30,
-      true,
-    )
-  }
-
-  if (
-    !periodicidades.some(item =>
-      item.valor && item.valor === dados.periodicidade,
-    )
-  ) {
-    erros.periodicidade = 'Selecione uma periodicidade válida.'
-  }
-
-  Object.assign(erros, validarEntrada(dados))
-
-  return erros
-}
-
-function dataValida(valor) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false
-
-  const [ano, mes, dia] = valor.split('-').map(Number)
-  if (ano < 1 || mes < 1 || mes > 12) return false
-
-  const bissexto =
-    ano % 4 === 0 && (ano % 100 !== 0 || ano % 400 === 0)
-
-  const dias = [
-    31, bissexto ? 29 : 28, 31, 30, 31, 30,
-    31, 31, 30, 31, 30, 31,
-  ]
-
-  return dia >= 1 && dia <= dias[mes - 1]
-}
-
-export function competenciaValida(valor) {
-  const competencia = texto(valor)
-
-  if (/^\d{4}$/.test(competencia)) {
-    return Number(competencia) > 0
-  }
-
-  if (/^\d{4}-\d{2}$/.test(competencia)) {
-    return dataValida(`${competencia}-01`)
-  }
-
-  if (dataValida(competencia)) return true
-
-  const partes = competencia.split('/')
-
-  return (
-    partes.length === 2 &&
-    partes.every(dataValida) &&
-    partes[0] <= partes[1]
-  )
-}
-
-export function validarConjunto(
-  dados,
-  fontes = [],
-  conjuntos = [],
-  id = null,
-) {
-  const erros = {}
 
   validarCampo(erros, 'nome', dados.nome, 160, true)
-  validarCampo(erros, 'tipoCamada', dados.tipoCamada, 30, true)
-  validarCampo(erros, 'cobertura', dados.cobertura, 30, true)
   validarCampo(erros, 'descricao', dados.descricao, 400, false)
 
-  if (!fontes.some(item => mesmoId(item.id, dados.fonteId) && item.ativo)) {
-    erros.fonteId = 'Selecione uma fonte ativa.'
+  if (!sistemasReferencia.some((item) => item.valor === Number(dados.srs))) {
+    erros.srs = 'Selecione o sistema de referência da origem.'
   }
 
-  const srs = Number(String(dados.srs).replace(/^EPSG:/i, ''))
-
-  if (!Number.isInteger(srs) || srs < 1 || srs > 999999) {
-    erros.srs = 'Informe um código EPSG válido.'
+  if (!coberturas.some((item) => item.valor === dados.cobertura)) {
+    erros.cobertura = 'Selecione a abrangência do dado.'
   }
 
-  if (
-    !periodicidades.some(item =>
-      item.valor === (dados.periodicidade || ''),
-    )
-  ) {
-    erros.periodicidade = 'Selecione uma periodicidade válida.'
+  if (!periodicidades.some((item) => item.valor === dados.periodicidade)) {
+    erros.periodicidade = 'Selecione de quanto em quanto tempo o dado é atualizado.'
   }
 
   if (
-    conjuntos.some(item =>
-      !mesmoId(item.id, id) &&
-      mesmoId(item.fonteId, dados.fonteId) &&
-      normalizar(item.nome) === normalizar(dados.nome),
+    conjuntos.some(
+      (item) =>
+        !mesmoId(item.id, dados.id) &&
+        mesmoId(item.fonteId, dados.fonteId) &&
+        mesmoId(item.tipoId, dados.tipoId),
     )
   ) {
-    erros.nome = 'Já existe um conjunto com esse nome nessa fonte.'
+    erros.tipoId = 'Essa fonte já tem um conjunto desse tipo cadastrado.'
   }
+
+  validarEntrada(erros, dados)
 
   return erros
 }
 
-export function criarDadosConjunto(
-  formulario,
-  catalogo = tiposConjunto,
-  registroAtual = null,
-) {
-  const tipo = catalogo.find(item =>
-    item.nome === formulario.nome,
-  )
+export function prepararConjunto(dados, fontes = [], tipos = [], conjuntos = []) {
+  exigirFormularioValido(validarConjunto(dados, fontes, tipos, conjuntos))
+
+  const comApi = aceitaApi(dados.formaEntrada)
 
   return {
-    ...formulario,
-    tipoCamada: registroAtual?.tipoCamada ??
-      tipo?.codigo ??
-      formulario.tipoCamada,
-    ...(registroAtual?.id != null
-      ? { id: registroAtual.id }
-      : {}),
-  }
-}
-
-export function prepararConjunto(dados) {
-  const tipo = tiposConjunto.find(item =>
-    item.nome === dados.nome,
-  )
-
-  const payload = {
     fonteId: validarId(dados.fonteId),
+    tipoId: validarId(dados.tipoId),
     nome: texto(dados.nome),
-    tipoCamada: texto(dados.tipoCamada || tipo?.codigo).toUpperCase(),
     descricao: texto(dados.descricao) || null,
-    srs: Number(String(dados.srs).replace(/^EPSG:/i, '')),
-    cobertura: texto(
-      dados.cobertura === 'Outro'
-        ? dados.coberturaPersonalizada
-        : dados.cobertura,
-    ),
-    periodicidade: texto(dados.periodicidade) || null,
-    upload: dados.upload ?? true,
-    api: dados.api ?? false,
-    endpoint: dados.api ? texto(dados.endpoint) : null,
-    formatoApi: dados.api ? dados.formatoApi : null,
-    autenticacao: dados.api && texto(dados.autenticacao)
-      ? dados.autenticacao
-      : null,
+    srs: Number(dados.srs),
+    cobertura: dados.cobertura,
+    periodicidade: dados.periodicidade,
+    formaEntrada: dados.formaEntrada,
+    apiEndpoint: comApi ? texto(dados.apiEndpoint) : null,
+    apiFormato: comApi ? dados.apiFormato : null,
   }
-
-  exigirFormularioValido({
-    ...validarConjunto(
-      payload,
-      [{ id: payload.fonteId, ativo: true }],
-    ),
-    ...validarEntrada(payload),
-  })
-
-  return payload
 }
 
 export function adaptarConjunto(dado) {
-  if (
-    !dado ||
-    typeof dado.situacao !== 'string' ||
-    typeof dado.ativo !== 'boolean'
-  ) {
+  if (!dado || typeof dado.situacao !== 'string') {
     throw new Error('A API retornou um conjunto inválido.')
   }
 
-  const ativo =
-    dado.ativo && dado.situacao !== 'ARQUIVADO'
-
   return {
-    ...dado,
     id: validarId(dado.id),
     fonteId: validarId(dado.fonteId),
-    ativo,
-    disponivel: ativo,
-    cadastradoEm: dado.dataCadastro,
+    fonteNome: texto(dado.fonteNome),
+    fonteSigla: texto(dado.fonteSigla),
+    tipoId: validarId(dado.tipoId),
+    tipoCodigo: texto(dado.tipoCodigo),
+    tipoNome: texto(dado.tipoNome),
+    nome: texto(dado.nome),
+    descricao: dado.descricao ?? null,
+    srs: Number(dado.srs),
+    cobertura: texto(dado.cobertura),
+    periodicidade: texto(dado.periodicidade),
+    formaEntrada: texto(dado.formaEntrada),
+    apiEndpoint: dado.apiEndpoint ?? null,
+    apiFormato: dado.apiFormato ?? null,
+    situacao: dado.situacao,
+    cadastradoPor: texto(dado.cadastradoPor) || '—',
+    cadastradoEm: dado.cadastradoEm ?? null,
   }
-}
-
-export function conjuntosParaUpload(conjuntos, fontes, fonteId) {
-  const fonte = fontes.find(item =>
-    mesmoId(item.id, fonteId) && item.ativo,
-  )
-
-  return fonte
-    ? conjuntos.filter(item =>
-        mesmoId(item.fonteId, fonte.id) &&
-        item.ativo &&
-        item.upload === true,
-      )
-    : []
 }
 
 export const conjuntoService = {
   async listar({ signal } = {}) {
-    const { data } = await api.get('/api/conjuntos', { signal })
+    const { data } = await api.get('/api/v1/conjuntos', { signal })
 
     if (!Array.isArray(data)) {
       throw new Error('A API retornou uma lista de conjuntos inválida.')
@@ -542,37 +251,38 @@ export const conjuntoService = {
     return data.map(adaptarConjunto)
   },
 
-  async salvar(dados) {
-    const payload = prepararConjunto(dados)
+  async salvar(dados, fontes = [], tipos = [], conjuntos = []) {
+    const corpo = prepararConjunto(dados, fontes, tipos, conjuntos)
 
     const { data } = dados.id == null
-      ? await api.post('/api/conjuntos', payload)
-      : await api.put(
-          `/api/conjuntos/${validarId(dados.id)}`,
-          payload,
-        )
+      ? await api.post('/api/v1/conjuntos', corpo)
+      : await api.put(`/api/v1/conjuntos/${validarId(dados.id)}`, corpo)
 
     return adaptarConjunto(data)
   },
 
-  async alterarStatus(conjunto) {
-    const id = validarId(conjunto.id)
-
-    if (conjunto.ativo) {
-      await api.delete(`/api/conjuntos/${id}`)
-
-      return {
-        ...conjunto,
-        situacao: 'ARQUIVADO',
-        ativo: false,
-        disponivel: false,
-      }
+  async alterarSituacao(conjunto, situacao) {
+    if (!(transicoes[conjunto.situacao] ?? []).includes(situacao)) {
+      throw new Error(
+        `Um conjunto ${situacaoDe(conjunto.situacao).nome.toLowerCase()} ` +
+        `não pode passar para ${situacaoDe(situacao).nome.toLowerCase()}.`,
+      )
     }
 
     const { data } = await api.patch(
-      `/api/conjuntos/${id}/reativar`,
+      `/api/v1/conjuntos/${validarId(conjunto.id)}/situacao`,
+      { situacao },
     )
 
     return adaptarConjunto(data)
+  },
+
+  async testarApi({ endpoint, formato }) {
+    const { data } = await api.post('/api/v1/conjuntos/testar-api', {
+      endpoint: texto(endpoint),
+      formato,
+    })
+
+    return data
   },
 }

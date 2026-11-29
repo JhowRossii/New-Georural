@@ -48,3 +48,148 @@
   font-size: 12px;
   line-height: 1.7;
 }
+
+.conjunto-legenda {
+  margin: 26px 0 14px;
+  padding: 0;
+  color: var(--cor-texto-secundario);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+}
+
+.cadastros-campo textarea {
+  width: 100%;
+  padding: 12px 15px;
+  border: 1px solid var(--cor-borda);
+  border-radius: 12px;
+  background: var(--cor-painel);
+  color: var(--cor-texto);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.cadastros-campo textarea::placeholder {
+  color: var(--cor-texto-secundario);
+}
+
+.cadastros-campo textarea.conjunto-campo--invalido {
+  border-color: var(--cor-erro);
+}
+
+/* O que aquele tipo aceita e quais indicadores dependem dele. */
+.conjunto-tipo-ajuda {
+  margin: 7px 0 0;
+  color: var(--cor-roxo);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.conjunto-entrada-opcoes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.conjunto-entrada-opcao {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border: 1px solid var(--cor-borda);
+  border-radius: 12px;
+  background: var(--cor-painel);
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.conjunto-entrada-opcao:hover {
+  background: var(--cor-menu-hover);
+}
+
+.conjunto-entrada-opcao--ativa {
+  border-color: var(--cor-roxo);
+  background: var(--cor-menu-fundo);
+}
+
+.conjunto-entrada-opcao input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.conjunto-entrada-opcao:focus-within {
+  outline: 2px solid var(--cor-roxo);
+  outline-offset: 2px;
+}
+
+.conjunto-entrada-opcao > span {
+  color: var(--cor-texto);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.conjunto-entrada-opcao small {
+  color: var(--cor-texto-secundario);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.conjunto-teste {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.conjunto-teste input {
+  flex: 1;
+  min-width: 0;
+}
+
+.conjunto-teste .cadastros-botao {
+  flex-shrink: 0;
+}
+
+.conjunto-teste-resultado {
+  margin: 10px 0 0;
+  padding: 10px 13px;
+  border: 1px solid var(--cor-borda);
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.conjunto-teste-resultado--testando {
+  color: var(--cor-texto-secundario);
+}
+
+.conjunto-teste-resultado--ok {
+  border-color: var(--cor-sucesso-borda);
+  background: var(--cor-sucesso-fundo);
+  color: var(--cor-sucesso);
+}
+
+.conjunto-teste-resultado--falhou {
+  border-color: var(--cor-erro-borda);
+  background: var(--cor-erro-fundo);
+  color: var(--cor-erro);
+}
+
+.conjunto-nota {
+  margin: 8px 0 0;
+  padding: 10px 13px;
+  border-left: 3px solid var(--cor-roxo);
+  border-radius: 0 8px 8px 0;
+  background: var(--cor-menu-fundo);
+  color: var(--cor-texto-secundario);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+@media (max-width: 560px) {
+  .conjunto-entrada-opcoes { grid-template-columns: 1fr; }
+  .conjunto-teste { flex-direction: column; }
+}

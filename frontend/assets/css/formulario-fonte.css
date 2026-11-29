@@ -1,0 +1,49 @@
+.fonte-formulario-descricao {
+  margin: 0 0 22px;
+  color: var(--cor-texto-secundario);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.fonte-formulario-campos {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fonte-formulario-campos:disabled {
+  opacity: 0.65;
+}
+
+.fonte-formulario-campos:disabled input,
+.fonte-formulario-campos:disabled select {
+  cursor: not-allowed;
+}
+
+.cadastros-fechar:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cadastros-campo input.fonte-campo--invalido,
+.cadastros-campo select.fonte-campo--invalido {
+  border-color: var(--cor-erro);
+}
+
+.fonte-erro-campo {
+  margin: 7px 0 0;
+  color: var(--cor-erro);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.fonte-validacao-resumo {
+  margin: 18px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--cor-erro);
+  border-radius: 10px;
+  color: var(--cor-erro);
+  font-size: 12px;
+  line-height: 1.7;
+}

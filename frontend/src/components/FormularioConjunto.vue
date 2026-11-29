@@ -10,171 +10,174 @@ import {
 
 import {
   criarFormularioConjunto,
-  criarDadosConjunto,
-  validarFormularioConjunto,
-  selecoesFormularioConjunto,
-  conjuntosFornecidos,
-  formatosApi,
+  validarConjunto,
+  tiposDisponiveis,
+  nomeSugerido,
+  aceitaApi,
+  periodicidades,
+  formasDeEntrada,
+  coberturas,
+  sistemasReferencia,
+  formatosDeApi,
+  conjuntoService,
 } from '../services/conjuntoService'
 
 import {
-  catalogoConjuntoService,
-} from '../services/catalogoConjuntoService'
+  fraseDeFormatos,
+  fraseDeIndicadores,
+} from '../services/tipoConjuntoService'
 
-import {
-  mensagemErroCadastro,
-} from '../services/cadastroService'
+import { mensagemDeErro } from '../services/erroApiService'
 
 const props = defineProps({
-  conjunto: {
-    type: Object,
-    default: null,
-  },
-  fontes: {
-    type: Array,
-    default: () => [],
-  },
-  conjuntos: {
-    type: Array,
-    default: () => [],
-  },
-  fonteId: {
-    type: [String, Number],
-    default: null,
-  },
-  salvando: {
-    type: Boolean,
-    default: false,
-  },
+  conjunto: { type: Object, default: null },
+  conjuntos: { type: Array, default: () => [] },
+  fontes: { type: Array, default: () => [] },
+  tipos: { type: Array, default: () => [] },
+  fonteIdInicial: { type: [Number, String], default: '' },
+  salvando: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['fechar', 'salvar', 'erro'])
 
-const catalogo = ref([])
-const carregandoCatalogo = ref(false)
-const erroCatalogo = ref(false)
-const catalogoAbort = new AbortController()
-
-const registroAtual = computed(() => props.conjunto)
-const fonteSelect = ref(null)
 const formularioElement = ref(null)
+const primeiroCampo = ref(null)
 const tentouSalvar = ref(false)
 const tocados = ref({})
-const formulario = ref({})
+const formulario = ref(criarFormularioConjunto())
+const teste = ref({ estado: 'ocioso', mensagem: '' })
 
 const editando = computed(() => props.conjunto?.id != null)
 
 let elementoAnterior
 let overflowAnterior
 
-async function carregarCatalogo() {
-  if (carregandoCatalogo.value) return
-
-  carregandoCatalogo.value = true
-  erroCatalogo.value = false
-
-  try {
-    const tipos = await catalogoConjuntoService.listar({
-      signal: catalogoAbort.signal,
-    })
-
-    if (!catalogoAbort.signal.aborted) {
-      catalogo.value = tipos
-    }
-  } catch (erro) {
-    if (!catalogoAbort.signal.aborted) {
-      erroCatalogo.value = true
-      emit('erro', mensagemErroCadastro(erro))
-    }
-  } finally {
-    carregandoCatalogo.value = false
-  }
-}
-
 watch(
-  [() => props.conjunto, () => props.fonteId],
-  ([conjunto, fonteId]) => {
+  () => props.conjunto,
+  (conjunto) => {
     formulario.value = criarFormularioConjunto(
       conjunto,
-      fonteId,
+      props.fonteIdInicial,
     )
-
     tentouSalvar.value = false
     tocados.value = {}
+    teste.value = { estado: 'ocioso', mensagem: '' }
   },
   { immediate: true },
 )
 
 const fontesAtivas = computed(() =>
-  props.fontes.filter((fonte) => fonte.ativo === true),
-)
-
-const fonteSelecionada = computed(() =>
-  fontesAtivas.value.find(
+  props.fontes.filter(
     (fonte) =>
-      String(fonte.id) === String(formulario.value.fonteId),
+      fonte.ativa || String(fonte.id) === String(formulario.value.fonteId),
   ),
 )
 
-const conjuntosDisponiveis = computed(() =>
-  conjuntosFornecidos(
-    fonteSelecionada.value,
-    registroAtual.value,
-    catalogo.value,
+const fonteEscolhida = computed(() =>
+  props.fontes.find(
+    (fonte) => String(fonte.id) === String(formulario.value.fonteId),
+  ) ?? null,
+)
+
+// Um conjunto e o par fonte + tipo, e o banco nao aceita o mesmo par
+// duas vezes. Entao o seletor so oferece o que ainda cabe naquela fonte.
+const tiposOferecidos = computed(() =>
+  tiposDisponiveis(
+    props.tipos,
     props.conjuntos,
+    formulario.value.fonteId,
+    props.conjunto,
   ),
 )
 
-const camposSelecao = computed(() =>
-  selecoesFormularioConjunto(
-    props.fontes,
-    fonteSelecionada.value,
-    registroAtual.value,
-    catalogo.value,
-    props.conjuntos,
-  ),
+const tipoEscolhido = computed(() =>
+  props.tipos.find(
+    (tipo) => String(tipo.id) === String(formulario.value.tipoId),
+  ) ?? null,
 )
+
+const comApi = computed(() => aceitaApi(formulario.value.formaEntrada))
 
 const erros = computed(() =>
-  validarFormularioConjunto(
+  validarConjunto(
     formulario.value,
     props.fontes,
+    props.tipos,
     props.conjuntos,
-    registroAtual.value,
-    catalogo.value,
   ),
 )
 
-function erroVisivel(campo) {
-  return Boolean(
-    (tentouSalvar.value || tocados.value[campo]) &&
-    erros.value[campo],
-  )
+const quantidadeDeErros = computed(
+  () =>
+    Object.entries(erros.value).filter(
+      ([campo]) => tentouSalvar.value || tocados.value[campo],
+    ).length,
+)
+
+function erroDe(campo) {
+  return (tentouSalvar.value || tocados.value[campo])
+    ? erros.value[campo]
+    : undefined
 }
 
-function tocar(campo) {
-  tocados.value[campo] = true
-}
+// Trocar o tipo reescreve o nome enquanto ele for sugestao nossa.
+// Nome que a pessoa digitou fica como esta.
+watch(
+  () => [formulario.value.tipoId, formulario.value.fonteId],
+  (_atual, anterior) => {
+    const sugestaoAnterior = nomeSugerido(
+      props.tipos.find((tipo) => String(tipo.id) === String(anterior?.[0])),
+      props.fontes.find((fonte) => String(fonte.id) === String(anterior?.[1])),
+    )
 
-function alterarSelecao(campo) {
-  tocar(campo)
+    const atual = formulario.value.nome.trim()
 
-  if (campo === 'fonteId') {
-    formulario.value.nome = ''
+    if (!atual || atual === sugestaoAnterior) {
+      formulario.value.nome = nomeSugerido(
+        tipoEscolhido.value,
+        fonteEscolhida.value,
+      )
+    }
+  },
+)
+
+// Mudar endereco ou forma de entrada invalida o teste anterior: ele
+// provou que o endereco de antes respondia, nao o de agora.
+watch(
+  () => [formulario.value.apiEndpoint, formulario.value.formaEntrada],
+  () => {
+    teste.value = { estado: 'ocioso', mensagem: '' }
+  },
+)
+
+async function testarEndereco() {
+  if (teste.value.estado === 'testando') return
+
+  if (erros.value.apiEndpoint || erros.value.apiFormato) {
+    tocados.value.apiEndpoint = true
+    tocados.value.apiFormato = true
+    return
+  }
+
+  teste.value = { estado: 'testando', mensagem: 'Consultando o endereço...' }
+
+  try {
+    const retorno = await conjuntoService.testarApi({
+      endpoint: formulario.value.apiEndpoint,
+      formato: formulario.value.apiFormato,
+    })
+
+    teste.value = {
+      estado: retorno?.respondeu ? 'ok' : 'falhou',
+      mensagem: retorno?.mensagem ?? 'O endereço respondeu.',
+    }
+  } catch (erro) {
+    teste.value = { estado: 'falhou', mensagem: mensagemDeErro(erro) }
   }
 }
 
-function alternarEntrada(tipo) {
-  if (props.salvando) return
-
-  formulario.value[tipo] = !formulario.value[tipo]
-  tocar('entrada')
-}
-
 function fechar() {
-  if (props.salvando) return
-
-  emit('fechar')
+  if (!props.salvando) emit('fechar')
 }
 
 async function salvar() {
@@ -183,34 +186,18 @@ async function salvar() {
   tentouSalvar.value = true
 
   if (Object.keys(erros.value).length) {
-    emit(
-      'erro',
-      [...new Set(Object.values(erros.value))].join(' '),
-    )
+    emit('erro', [...new Set(Object.values(erros.value))].join(' '))
 
     await nextTick()
 
-    const invalido = Array.from(
-      formularioElement.value?.querySelectorAll(
-        '[aria-invalid="true"]',
-      ) ?? [],
-    ).find(
-      (elemento) =>
-        !elemento.matches(':disabled') &&
-        elemento.getClientRects().length,
-    )
+    formularioElement.value
+      ?.querySelector('[aria-invalid="true"]:not(:disabled)')
+      ?.focus()
 
-    invalido?.focus()
     return
   }
 
-  const payload = criarDadosConjunto(
-    formulario.value,
-    catalogo.value,
-    registroAtual.value,
-  )
-
-  emit('salvar', payload)
+  emit('salvar', { ...formulario.value })
 }
 
 function tratarTeclado(evento) {
@@ -224,12 +211,12 @@ function tratarTeclado(evento) {
 
   const elementos = Array.from(
     evento.currentTarget.querySelectorAll(
-      'button, input, select, textarea, [tabindex="0"]',
+      'button:not([disabled]), input:not([disabled]), ' +
+      'select:not([disabled]), textarea:not([disabled]), [tabindex="0"]',
     ),
   ).filter(
     (elemento) =>
-      !elemento.matches(':disabled') &&
-      elemento.getClientRects().length,
+      !elemento.matches(':disabled') && elemento.getClientRects().length,
   )
 
   const primeiro = elementos[0]
@@ -243,41 +230,27 @@ function tratarTeclado(evento) {
 
   if (
     evento.shiftKey &&
-    (
-      document.activeElement === primeiro ||
-      document.activeElement === evento.currentTarget
-    )
+    (document.activeElement === primeiro ||
+      document.activeElement === evento.currentTarget)
   ) {
     evento.preventDefault()
     ultimo.focus()
-  } else if (
-    !evento.shiftKey &&
-    document.activeElement === ultimo
-  ) {
+  } else if (!evento.shiftKey && document.activeElement === ultimo) {
     evento.preventDefault()
     primeiro.focus()
   }
 }
 
-function registrarSelect(elemento, chave) {
-  if (chave === 'fonteId') {
-    fonteSelect.value = elemento
-  }
-}
-
 onMounted(async () => {
-  carregarCatalogo()
-
   elementoAnterior = document.activeElement
   overflowAnterior = document.body.style.overflow
   document.body.style.overflow = 'hidden'
 
   await nextTick()
-  fonteSelect.value?.focus()
+  primeiroCampo.value?.focus()
 })
 
 onBeforeUnmount(() => {
-  catalogoAbort.abort()
   document.body.style.overflow = overflowAnterior
   elementoAnterior?.focus()
 })
@@ -299,11 +272,7 @@ onBeforeUnmount(() => {
         <header class="cadastros-modal-cabecalho">
           <div>
             <h2 id="titulo-formulario-conjunto">
-              {{
-                editando
-                  ? 'Editar conjunto de dados'
-                  : 'Novo conjunto de dados'
-              }}
+              {{ editando ? 'Editar conjunto' : 'Novo conjunto de dados' }}
             </h2>
           </div>
 
@@ -330,283 +299,359 @@ onBeforeUnmount(() => {
         <form
           ref="formularioElement"
           novalidate
-          @submit.prevent="salvar"
           v-autorizado="'operar'"
+          @submit.prevent="salvar"
         >
           <div class="cadastros-modal-conteudo">
             <p
               id="descricao-formulario-conjunto"
               class="conjunto-formulario-descricao"
             >
-              {{
-                editando
-                  ? 'Atualize as informações e as formas de entrada do conjunto.'
-                  : 'Vincule o conjunto a uma fonte e configure suas informações.'
-              }}
+              Uma camada de dados vinda de uma fonte. É o que se ingere,
+              se versiona e se publica.
             </p>
 
-            <fieldset
-              class="conjunto-formulario-campos"
-              :disabled="salvando"
-            >
-              <template
-                v-for="campo in camposSelecao"
-                :key="campo.chave"
-              >
+            <fieldset class="conjunto-formulario-campos" :disabled="salvando">
+              <div class="cadastros-duas-colunas">
                 <div class="cadastros-campo">
-                  <label :for="`conjunto-${campo.chave}`">
-                    {{ campo.titulo }}
-                  </label>
+                  <label for="conjunto-fonte">Fonte</label>
 
                   <select
-                    :id="`conjunto-${campo.chave}`"
-                    :ref="(elemento) => registrarSelect(elemento, campo.chave)"
-                    v-model="formulario[campo.chave]"
-                    required
-                    :disabled="
-                      campo.chave === 'nome' &&
-                      !conjuntosDisponiveis.length
-                    "
-                    :aria-invalid="erroVisivel(campo.chave)"
-                    :aria-describedby="
-                      campo.ajuda
-                        ? `ajuda-conjunto-${campo.chave}`
-                        : undefined
-                    "
-                    :class="{
-                      'conjunto-campo--invalido':
-                        erroVisivel(campo.chave),
-                    }"
-                    @blur="tocar(campo.chave)"
-                    @change="alterarSelecao(campo.chave)"
+                    id="conjunto-fonte"
+                    ref="primeiroCampo"
+                    v-model="formulario.fonteId"
+                    :disabled="editando"
+                    :class="{ 'conjunto-campo--invalido': erroDe('fonteId') }"
+                    :aria-invalid="Boolean(erroDe('fonteId'))"
+                    aria-describedby="ajuda-conjunto-fonte erro-conjunto-fonte"
+                    @blur="tocados.fonteId = true"
                   >
-                    <option value="" disabled>Selecione</option>
+                    <option value="">Selecione</option>
 
                     <option
-                      v-for="opcao in campo.opcoes"
-                      :key="opcao.valor"
-                      :value="opcao.valor"
+                      v-for="fonte in fontesAtivas"
+                      :key="fonte.id"
+                      :value="fonte.id"
                     >
-                      {{ opcao.nome }}
+                      {{ fonte.sigla }} — {{ fonte.nome }}
+                    </option>
+                  </select>
+
+                  <p v-if="editando" id="ajuda-conjunto-fonte" class="cadastros-ajuda">
+                    A fonte não muda depois de criado. Para outra fonte,
+                    cadastre outro conjunto.
+                  </p>
+
+                  <p
+                    v-if="erroDe('fonteId')"
+                    id="erro-conjunto-fonte"
+                    class="conjunto-erro-campo"
+                  >
+                    {{ erroDe('fonteId') }}
+                  </p>
+                </div>
+
+                <div class="cadastros-campo">
+                  <label for="conjunto-tipo">Tipo de camada</label>
+
+                  <select
+                    id="conjunto-tipo"
+                    v-model="formulario.tipoId"
+                    :disabled="editando || !formulario.fonteId"
+                    :class="{ 'conjunto-campo--invalido': erroDe('tipoId') }"
+                    :aria-invalid="Boolean(erroDe('tipoId'))"
+                    aria-describedby="ajuda-conjunto-tipo erro-conjunto-tipo"
+                    @blur="tocados.tipoId = true"
+                  >
+                    <option value="">
+                      {{ formulario.fonteId ? 'Selecione' : 'Escolha a fonte primeiro' }}
+                    </option>
+
+                    <option
+                      v-for="tipo in tiposOferecidos"
+                      :key="tipo.id"
+                      :value="tipo.id"
+                    >
+                      {{ tipo.nome }}
                     </option>
                   </select>
 
                   <p
-                    v-if="campo.ajuda"
-                    :id="`ajuda-conjunto-${campo.chave}`"
+                    v-if="tipoEscolhido"
+                    id="ajuda-conjunto-tipo"
+                    class="conjunto-tipo-ajuda"
+                  >
+                    {{ fraseDeFormatos(tipoEscolhido) }}
+                    {{ fraseDeIndicadores(tipoEscolhido) }}
+                  </p>
+
+                  <p
+                    v-else-if="formulario.fonteId && !tiposOferecidos.length"
+                    id="ajuda-conjunto-tipo"
                     class="cadastros-ajuda"
                   >
-                    {{ campo.ajuda }}
+                    Essa fonte já tem conjunto cadastrado para todos os tipos.
+                  </p>
+
+                  <p
+                    v-if="erroDe('tipoId')"
+                    id="erro-conjunto-tipo"
+                    class="conjunto-erro-campo"
+                  >
+                    {{ erroDe('tipoId') }}
+                  </p>
+                </div>
+              </div>
+
+              <div class="cadastros-campo">
+                <label for="conjunto-nome">Nome do conjunto</label>
+
+                <input
+                  id="conjunto-nome"
+                  v-model="formulario.nome"
+                  type="text"
+                  required
+                  maxlength="160"
+                  :class="{ 'conjunto-campo--invalido': erroDe('nome') }"
+                  :aria-invalid="Boolean(erroDe('nome'))"
+                  aria-describedby="erro-conjunto-nome"
+                  placeholder="Embargos ambientais — IBAMA"
+                  @blur="tocados.nome = true"
+                />
+
+                <p v-if="erroDe('nome')" id="erro-conjunto-nome" class="conjunto-erro-campo">
+                  {{ erroDe('nome') }}
+                </p>
+              </div>
+
+              <div class="cadastros-campo">
+                <label for="conjunto-descricao">
+                  Descrição <span>(opcional)</span>
+                </label>
+
+                <textarea
+                  id="conjunto-descricao"
+                  v-model="formulario.descricao"
+                  rows="2"
+                  maxlength="400"
+                  :class="{ 'conjunto-campo--invalido': erroDe('descricao') }"
+                  :aria-invalid="Boolean(erroDe('descricao'))"
+                  placeholder="O que este conjunto contém e para que serve."
+                  @blur="tocados.descricao = true"
+                ></textarea>
+
+                <p v-if="erroDe('descricao')" class="conjunto-erro-campo">
+                  {{ erroDe('descricao') }}
+                </p>
+              </div>
+
+              <div class="cadastros-duas-colunas">
+                <div class="cadastros-campo">
+                  <label for="conjunto-srs">Sistema de referência</label>
+
+                  <select
+                    id="conjunto-srs"
+                    v-model.number="formulario.srs"
+                    :class="{ 'conjunto-campo--invalido': erroDe('srs') }"
+                    :aria-invalid="Boolean(erroDe('srs'))"
+                    @blur="tocados.srs = true"
+                  >
+                    <option
+                      v-for="sistema in sistemasReferencia"
+                      :key="sistema.valor"
+                      :value="sistema.valor"
+                    >
+                      {{ sistema.nome }}
+                    </option>
+                  </select>
+
+                  <p v-if="erroDe('srs')" class="conjunto-erro-campo">
+                    {{ erroDe('srs') }}
                   </p>
                 </div>
 
-                <div
-                  v-if="
-                    campo.chave === 'cobertura' &&
-                    formulario.cobertura === 'Outro'
-                  "
-                  class="cadastros-campo"
-                >
-                  <label for="conjunto-cobertura-personalizada">
-                    Descrição da cobertura
-                  </label>
+                <div class="cadastros-campo">
+                  <label for="conjunto-cobertura">Abrangência</label>
 
-                  <input
-                    id="conjunto-cobertura-personalizada"
-                    v-model="formulario.coberturaPersonalizada"
-                    type="text"
-                    required
-                    maxlength="200"
-                    placeholder="Informe a região abrangida"
-                    :aria-invalid="erroVisivel('coberturaPersonalizada')"
+                  <select
+                    id="conjunto-cobertura"
+                    v-model="formulario.cobertura"
+                    :class="{ 'conjunto-campo--invalido': erroDe('cobertura') }"
+                    :aria-invalid="Boolean(erroDe('cobertura'))"
+                    @blur="tocados.cobertura = true"
+                  >
+                    <option
+                      v-for="item in coberturas"
+                      :key="item.valor"
+                      :value="item.valor"
+                    >
+                      {{ item.nome }}
+                    </option>
+                  </select>
+
+                  <p v-if="erroDe('cobertura')" class="conjunto-erro-campo">
+                    {{ erroDe('cobertura') }}
+                  </p>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="conjunto-formulario-campos" :disabled="salvando">
+              <legend class="conjunto-legenda">Entrada de dados</legend>
+
+              <div class="cadastros-campo">
+                <span class="cadastros-label">Como o dado chega</span>
+
+                <div
+                  class="conjunto-entrada-opcoes"
+                  role="radiogroup"
+                  aria-label="Como o dado chega"
+                >
+                  <label
+                    v-for="forma in formasDeEntrada"
+                    :key="forma.valor"
+                    class="conjunto-entrada-opcao"
                     :class="{
-                      'conjunto-campo--invalido':
-                        erroVisivel('coberturaPersonalizada'),
+                      'conjunto-entrada-opcao--ativa':
+                        formulario.formaEntrada === forma.valor,
                     }"
-                    @blur="tocar('coberturaPersonalizada')"
-                  />
+                  >
+                    <input
+                      v-model="formulario.formaEntrada"
+                      type="radio"
+                      name="forma-entrada"
+                      :value="forma.valor"
+                    />
+
+                    <span>{{ forma.nome }}</span>
+                    <small>{{ forma.ajuda }}</small>
+                  </label>
+                </div>
+              </div>
+
+              <template v-if="comApi">
+                <div class="cadastros-campo">
+                  <label for="conjunto-endpoint">Endereço da API</label>
+
+                  <div class="conjunto-teste">
+                    <input
+                      id="conjunto-endpoint"
+                      v-model="formulario.apiEndpoint"
+                      type="url"
+                      maxlength="500"
+                      :class="{
+                        'conjunto-campo--invalido': erroDe('apiEndpoint'),
+                      }"
+                      :aria-invalid="Boolean(erroDe('apiEndpoint'))"
+                      aria-describedby="erro-conjunto-endpoint"
+                      placeholder="https://dadosabertos.ibama.gov.br/embargos"
+                      @blur="tocados.apiEndpoint = true"
+                    />
+
+                    <button
+                      type="button"
+                      class="cadastros-botao"
+                      :disabled="teste.estado === 'testando'"
+                      @click="testarEndereco"
+                    >
+                      {{ teste.estado === 'testando' ? 'Testando...' : 'Testar' }}
+                    </button>
+                  </div>
+
+                  <p
+                    v-if="erroDe('apiEndpoint')"
+                    id="erro-conjunto-endpoint"
+                    class="conjunto-erro-campo"
+                  >
+                    {{ erroDe('apiEndpoint') }}
+                  </p>
+
+                  <p
+                    v-if="teste.estado !== 'ocioso'"
+                    class="conjunto-teste-resultado"
+                    :class="`conjunto-teste-resultado--${teste.estado}`"
+                    role="status"
+                  >
+                    {{ teste.mensagem }}
+                  </p>
+                </div>
+
+                <div class="cadastros-campo">
+                  <label for="conjunto-formato">Formato da resposta</label>
+
+                  <select
+                    id="conjunto-formato"
+                    v-model="formulario.apiFormato"
+                    :class="{ 'conjunto-campo--invalido': erroDe('apiFormato') }"
+                    :aria-invalid="Boolean(erroDe('apiFormato'))"
+                    @blur="tocados.apiFormato = true"
+                  >
+                    <option
+                      v-for="formato in formatosDeApi"
+                      :key="formato.valor"
+                      :value="formato.valor"
+                    >
+                      {{ formato.nome }}
+                    </option>
+                  </select>
+
+                  <p v-if="erroDe('apiFormato')" class="conjunto-erro-campo">
+                    {{ erroDe('apiFormato') }}
+                  </p>
                 </div>
               </template>
 
-              <p
-                v-if="carregandoCatalogo"
-                class="cadastros-ajuda"
-                role="status"
-              >
-                Carregando tipos de conjunto...
-              </p>
+              <div class="cadastros-campo">
+                <label for="conjunto-periodicidade">
+                  Com que frequência a fonte atualiza
+                </label>
 
-              <button
-                v-if="erroCatalogo"
-                type="button"
-                class="cadastros-botao"
-                :disabled="carregandoCatalogo || salvando"
-                @click="carregarCatalogo"
-              >
-                Tentar carregar os tipos novamente
-              </button>
-
-              <p
-                v-if="
-                  fonteSelecionada &&
-                  !carregandoCatalogo &&
-                  !erroCatalogo &&
-                  !conjuntosDisponiveis.length
-                "
-                class="cadastros-ajuda"
-              >
-                Nenhum tipo disponível. Confira se o catálogo foi
-                preenchido e se a fonte já possui conjuntos desses tipos.
-              </p>
-
-              <fieldset class="cadastros-entrada">
-                <legend>Como o dado chega</legend>
-
-                <div class="cadastros-segmentos">
-                  <button
-                    type="button"
-                    :class="{
-                      'cadastros-segmento--ativo': formulario.upload,
-                    }"
-                    :aria-pressed="formulario.upload"
-                    :aria-invalid="erroVisivel('entrada')"
-                    @click="alternarEntrada('upload')"
+                <select
+                  id="conjunto-periodicidade"
+                  v-model="formulario.periodicidade"
+                  :class="{
+                    'conjunto-campo--invalido': erroDe('periodicidade'),
+                  }"
+                  :aria-invalid="Boolean(erroDe('periodicidade'))"
+                  aria-describedby="ajuda-conjunto-periodicidade"
+                  @blur="tocados.periodicidade = true"
+                >
+                  <option
+                    v-for="item in periodicidades"
+                    :key="item.valor"
+                    :value="item.valor"
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.8"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4" />
-                    </svg>
+                    {{ item.nome }}
+                  </option>
+                </select>
 
-                    <strong>Upload</strong>
-                    <small>Envio manual de arquivos</small>
-                  </button>
-
-                  <button
-                    type="button"
-                    :class="{
-                      'cadastros-segmento--ativo': formulario.api,
-                    }"
-                    :aria-pressed="formulario.api"
-                    @click="alternarEntrada('api')"
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.8"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="m8 8-4 4 4 4m8-8 4 4-4 4m-3-12-2 16" />
-                    </svg>
-
-                    <strong>API</strong>
-                    <small>Consulta pelo sistema</small>
-                  </button>
-                </div>
-
-                <p class="cadastros-ajuda">
-                  Selecione uma ou ambas as formas de entrada.
+                <p
+                  v-if="comApi"
+                  id="ajuda-conjunto-periodicidade"
+                  class="conjunto-nota"
+                >
+                  É isto que decide de quanto em quanto tempo a varredura
+                  procura dado novo neste endereço.
                 </p>
-              </fieldset>
 
-              <section
-                v-if="formulario.api"
-                class="cadastros-api"
-                aria-labelledby="titulo-configuracao-api"
-              >
-                <h3 id="titulo-configuracao-api">
-                  Configuração da API
-                </h3>
-
-                <div class="cadastros-campo">
-                  <label for="conjunto-endpoint">Endpoint</label>
-
-                  <input
-                    id="conjunto-endpoint"
-                    v-model="formulario.endpoint"
-                    type="url"
-                    required
-                    placeholder="https://..."
-                    :aria-invalid="erroVisivel('endpoint')"
-                    :class="{
-                      'conjunto-campo--invalido':
-                        erroVisivel('endpoint'),
-                    }"
-                    @blur="tocar('endpoint')"
-                  />
-                </div>
-
-                <div class="cadastros-duas-colunas">
-                  <div class="cadastros-campo">
-                    <label for="conjunto-formato-api">
-                      Formato retornado
-                    </label>
-
-                    <select
-                      id="conjunto-formato-api"
-                      v-model="formulario.formatoApi"
-                      required
-                      :aria-invalid="erroVisivel('formatoApi')"
-                      :class="{
-                        'conjunto-campo--invalido':
-                          erroVisivel('formatoApi'),
-                      }"
-                      @blur="tocar('formatoApi')"
-                    >
-                      <option
-                        v-for="formato in formatosApi"
-                        :key="formato"
-                        :value="formato"
-                      >
-                        {{ formato }}
-                      </option>
-                    </select>
-                  </div>
-
-                  <div class="cadastros-campo">
-                    <label for="conjunto-autenticacao">
-                      Autenticação <span>(opcional)</span>
-                    </label>
-
-                    <input
-                      id="conjunto-autenticacao"
-                      v-model="formulario.autenticacao"
-                      type="password"
-                      autocomplete="new-password"
-                      :placeholder="
-                        editando
-                          ? 'Informe para substituir'
-                          : 'Chave ou token'
-                      "
-                    />
-
-                    <p v-if="editando" class="cadastros-ajuda">
-                      Deixe vazio para manter a autenticação existente.
-                    </p>
-                  </div>
-                </div>
-              </section>
+                <p v-if="erroDe('periodicidade')" class="conjunto-erro-campo">
+                  {{ erroDe('periodicidade') }}
+                </p>
+              </div>
             </fieldset>
 
             <p
-              v-if="salvando"
-              class="cadastros-ajuda"
-              role="status"
+              v-if="tentouSalvar && quantidadeDeErros"
+              class="conjunto-validacao-resumo"
+              role="alert"
             >
-              {{
-                editando
-                  ? 'Salvando alterações...'
-                  : 'Salvando conjunto...'
-              }}
+              {{ quantidadeDeErros === 1
+                ? 'Um campo precisa de atenção antes de salvar.'
+                : `${quantidadeDeErros} campos precisam de atenção antes de salvar.` }}
+            </p>
+
+            <p v-if="salvando" class="cadastros-ajuda" role="status">
+              {{ editando ? 'Salvando alterações...' : 'Salvando conjunto...' }}
             </p>
           </div>
 
@@ -625,13 +670,9 @@ onBeforeUnmount(() => {
               class="cadastros-botao cadastros-botao--principal"
               :disabled="salvando"
             >
-              {{
-                salvando
-                  ? 'Salvando...'
-                  : editando
-                    ? 'Salvar alterações'
-                    : 'Salvar conjunto'
-              }}
+              {{ salvando
+                ? 'Salvando...'
+                : editando ? 'Salvar alterações' : 'Salvar conjunto' }}
             </button>
           </footer>
         </form>

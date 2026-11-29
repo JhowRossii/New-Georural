@@ -1,11 +1,5 @@
 <script setup>
-import {
-  computed,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import BarraNavegacao from '../components/BarraNavegacao.vue'
 import FormularioFonte from '../components/FormularioFonte.vue'
@@ -15,31 +9,29 @@ import ModalConfirmacao from '../components/ModalConfirmacao.vue'
 
 import {
   normalizarBusca as normalizar,
-  formatarDataCadastro as formatarData,
+  formatarDataHora,
   quantidadeConjuntos,
 } from '../services/cadastroService'
 
-import {
-  criarControleCadastros,
-} from '../services/cadastrosControleService'
+import { rotuloEsfera } from '../services/fonteService'
+import { situacaoDe, formasDeEntrada, periodicidades } from '../services/conjuntoService'
+import { criarControleCadastros } from '../services/cadastrosControleService'
 
-defineOptions({
-  name: 'CadastrosDados',
-})
+defineOptions({ name: 'CadastrosDados' })
 
 const controle = criarControleCadastros()
 
 const {
   fontes,
   conjuntos,
+  tipos,
   carregando,
   carregandoConjuntos,
   erro,
   erroConjuntos,
   salvandoFonte,
   salvandoConjunto,
-  alterandoStatus,
-  erroAlterarStatus,
+  alterandoSituacao,
   feedback,
 } = controle
 
@@ -47,6 +39,7 @@ onMounted(() => {
   Promise.allSettled([
     controle.carregarFontes(),
     controle.carregarConjuntos(),
+    controle.carregarTipos(),
   ])
 })
 
@@ -61,14 +54,14 @@ const formularioFonteAberto = ref(false)
 const fonteEmEdicao = ref(null)
 
 const formularioConjuntoAberto = ref(false)
-const fonteIdNovoConjunto = ref(null)
+const fonteIdNovoConjunto = ref('')
 const conjuntoEmEdicao = ref(null)
 
 const botaoAbaFontes = ref(null)
 const botaoAbaConjuntos = ref(null)
 
 const notificacao = ref(null)
-const desativacaoPendente = ref(null)
+const confirmacao = ref(null)
 const confirmacaoEnviada = ref(false)
 
 let sequenciaNotificacao = 0
@@ -77,7 +70,7 @@ const salvando = computed(
   () =>
     salvandoFonte.value ||
     salvandoConjunto.value ||
-    alterandoStatus.value ||
+    alterandoSituacao.value ||
     confirmacaoEnviada.value,
 )
 
@@ -85,48 +78,20 @@ const modalAberto = computed(
   () =>
     formularioFonteAberto.value ||
     formularioConjuntoAberto.value ||
-    desativacaoPendente.value !== null,
+    confirmacao.value !== null,
 )
-
-const processandoDesativacao = computed(
-  () => alterandoStatus.value || confirmacaoEnviada.value,
-)
-
-const mensagemDesativacao = computed(() => {
-  const pendente = desativacaoPendente.value
-
-  if (!pendente) return ''
-
-  return pendente.tipo === 'fonte'
-    ? `Deseja desativar a fonte “${pendente.registro.nome}”?`
-    : `Deseja desativar o conjunto “${pendente.registro.nome}”?`
-})
-
-const avisoDesativacao = computed(() => {
-  if (desativacaoPendente.value?.tipo === 'fonte') {
-    return (
-      'Os conjuntos vinculados ficam indisponíveis enquanto ' +
-      'a fonte estiver inativa. Os cadastros serão preservados.'
-    )
-  }
-
-  return (
-    'O conjunto ficará inativo. Seu cadastro será preservado ' +
-    'e poderá ser reativado posteriormente.'
-  )
-})
 
 function notificar(mensagem, tipo = 'sucesso') {
   if (typeof mensagem !== 'string' || !mensagem.trim()) return
 
-  const tipoValido = ['sucesso', 'erro', 'aviso'].includes(tipo)
-    ? tipo
-    : 'aviso'
+  const tipoValido = ['sucesso', 'erro', 'aviso'].includes(tipo) ? tipo : 'aviso'
 
   notificacao.value = {
     id: ++sequenciaNotificacao,
     mensagem: mensagem.trim(),
     tipo: tipoValido,
+    // Erro fica na tela ate a pessoa fechar: ela precisa conseguir ler
+    // e anotar o codigo de correlacao.
     duracao: tipoValido === 'sucesso' ? 5000 : 0,
   }
 }
@@ -138,29 +103,9 @@ function fecharNotificacao() {
 watch(
   () => feedback.value,
   (retorno) => {
-    if (!retorno) return
-
-    notificar(retorno.mensagem, retorno.tipo)
+    if (retorno) notificar(retorno.mensagem, retorno.tipo)
   },
   { immediate: true },
-)
-
-watch(
-  () => erroAlterarStatus.value,
-  (mensagem) => {
-    if (mensagem) {
-      liberarTentativaDesativacao()
-    }
-  },
-)
-
-watch(
-  () => alterandoStatus.value,
-  (atual, anterior) => {
-    if (anterior && !atual && erroAlterarStatus.value) {
-      liberarTentativaDesativacao()
-    }
-  },
 )
 
 function selecionarAba(nome) {
@@ -168,73 +113,68 @@ function selecionarAba(nome) {
 }
 
 function navegarAbas(evento) {
-  if (
-    !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(evento.key)
-  ) {
-    return
-  }
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(evento.key)) return
 
   evento.preventDefault()
 
-  if (evento.key === 'Home') {
-    aba.value = 'fontes'
-  } else if (evento.key === 'End') {
-    aba.value = 'conjuntos'
-  } else {
-    aba.value = aba.value === 'fontes'
-      ? 'conjuntos'
-      : 'fontes'
-  }
+  if (evento.key === 'Home') aba.value = 'fontes'
+  else if (evento.key === 'End') aba.value = 'conjuntos'
+  else aba.value = aba.value === 'fontes' ? 'conjuntos' : 'fontes'
 
-  if (aba.value === 'fontes') {
-    botaoAbaFontes.value?.focus()
-  } else {
-    botaoAbaConjuntos.value?.focus()
-  }
+  if (aba.value === 'fontes') botaoAbaFontes.value?.focus()
+  else botaoAbaConjuntos.value?.focus()
 }
 
 const fontesFiltradas = computed(() => {
   const termo = normalizar(buscaFonte.value)
 
   return fontes.value.filter((fonte) =>
-    normalizar(`${fonte.nome ?? ''} ${fonte.sigla ?? ''}`)
-      .includes(termo),
+    normalizar(`${fonte.nome} ${fonte.sigla}`).includes(termo),
   )
 })
 
 const conjuntosFiltrados = computed(() => {
   const termo = normalizar(buscaConjunto.value)
 
-  return conjuntos.value.filter((conjunto) => {
-    const correspondeBusca =
-      normalizar(conjunto.nome).includes(termo)
-
-    const correspondeFonte =
-      filtroFonte.value === '' ||
-      String(conjunto.fonteId) === String(filtroFonte.value)
-
-    return correspondeBusca && correspondeFonte
-  })
+  return conjuntos.value.filter(
+    (conjunto) =>
+      normalizar(`${conjunto.nome} ${conjunto.tipoNome}`).includes(termo) &&
+      (filtroFonte.value === '' ||
+        String(conjunto.fonteId) === String(filtroFonte.value)),
+  )
 })
 
 function obterFonte(id) {
-  return fontes.value.find(
-    (fonte) => String(fonte.id) === String(id),
-  )
+  return fontes.value.find((fonte) => String(fonte.id) === String(id))
 }
 
 function quantidadeCadastrada(fonte) {
   return quantidadeConjuntos(fonte, conjuntos.value)
 }
 
+function rotuloPeriodicidade(valor) {
+  return periodicidades.find((item) => item.valor === valor)?.nome ?? valor
+}
+
+function rotuloEntrada(valor) {
+  return formasDeEntrada.find((item) => item.valor === valor)?.nome ?? valor
+}
+
+// Um botao so: em uso vira arquivado, arquivado volta para uso.
+const passos = {
+  ATIVO: { situacao: 'ARQUIVADO', rotulo: 'Arquivar', perigo: true },
+  ARQUIVADO: { situacao: 'ATIVO', rotulo: 'Reativar', perigo: false },
+}
+
+function proximoPasso(conjunto) {
+  return passos[conjunto.situacao] ?? null
+}
+
 function abrirFormularioFonte() {
-  if (carregando.value || salvando.value || modalAberto.value) {
-    return
-  }
+  if (carregando.value || salvando.value || modalAberto.value) return
 
   fonteEmEdicao.value = null
   formularioFonteAberto.value = true
-  controle.limparErroFonte()
 }
 
 function editarFonte(fonte) {
@@ -242,7 +182,6 @@ function editarFonte(fonte) {
 
   fonteEmEdicao.value = fonte
   formularioFonteAberto.value = true
-  controle.limparErroFonte()
 }
 
 function fecharFormularioFonte() {
@@ -254,10 +193,7 @@ function fecharFormularioFonte() {
 
 async function solicitarCadastroFonte(dados) {
   if (salvando.value) return
-
-  if (await controle.salvarFonte(dados)) {
-    fecharFormularioFonte()
-  }
+  if (await controle.salvarFonte(dados)) fecharFormularioFonte()
 }
 
 function abrirFormularioConjunto(fonte = null) {
@@ -270,10 +206,18 @@ function abrirFormularioConjunto(fonte = null) {
     return
   }
 
+  if (!tipos.value.length) {
+    notificar(
+      'Os tipos de camada não carregaram. Recarregue a página antes de ' +
+      'cadastrar um conjunto.',
+      'erro',
+    )
+    return
+  }
+
   conjuntoEmEdicao.value = null
-  fonteIdNovoConjunto.value = fonte?.id ?? null
+  fonteIdNovoConjunto.value = fonte?.id ?? ''
   formularioConjuntoAberto.value = true
-  controle.limparErroConjunto()
 }
 
 function editarConjunto(conjunto) {
@@ -282,113 +226,88 @@ function editarConjunto(conjunto) {
   conjuntoEmEdicao.value = conjunto
   fonteIdNovoConjunto.value = conjunto.fonteId
   formularioConjuntoAberto.value = true
-  controle.limparErroConjunto()
 }
 
 function fecharFormularioConjunto() {
   if (salvandoConjunto.value) return
 
   formularioConjuntoAberto.value = false
-  fonteIdNovoConjunto.value = null
+  fonteIdNovoConjunto.value = ''
   conjuntoEmEdicao.value = null
 }
 
 async function solicitarCadastroConjunto(dados) {
   if (salvando.value) return
-
-  if (await controle.salvarConjunto(dados)) {
-    fecharFormularioConjunto()
-  }
+  if (await controle.salvarConjunto(dados)) fecharFormularioConjunto()
 }
 
-function solicitarAlteracaoStatusFonte(fonte) {
+// Desativar fonte e mudar situacao de conjunto passam pela mesma
+// confirmacao: as duas mexem no que outras telas enxergam.
+function pedirConfirmacao(pedido) {
   if (salvando.value || modalAberto.value) return
 
-  if (fonte.ativo === false) {
-    controle.alterarStatusFonte(fonte)
-    return
-  }
-
-  if (fonte.ativo !== true) return
-
-  erroAlterarStatus.value = ''
   confirmacaoEnviada.value = false
-
-  desativacaoPendente.value = {
-    tipo: 'fonte',
-    registro: fonte,
-  }
+  confirmacao.value = pedido
 }
 
-function solicitarAlteracaoStatusConjunto(conjunto) {
+function alterarSituacaoFonte(fonte) {
   if (salvando.value || modalAberto.value) return
 
-  if (conjunto.ativo === false) {
-    controle.alterarStatusConjunto(conjunto)
+  if (!fonte.ativa) {
+    controle.alterarSituacaoFonte(fonte)
     return
   }
 
-  if (conjunto.ativo !== true) return
-
-  erroAlterarStatus.value = ''
-  confirmacaoEnviada.value = false
-
-  desativacaoPendente.value = {
-    tipo: 'conjunto',
-    registro: conjunto,
-  }
+  pedirConfirmacao({
+    titulo: 'Desativar fonte',
+    mensagem: `Deseja desativar a fonte “${fonte.nome}”?`,
+    aviso:
+      'Os conjuntos dela continuam cadastrados, mas não aceitam novos ' +
+      'dados enquanto a fonte estiver desativada.',
+    executar: () => controle.alterarSituacaoFonte(fonte),
+  })
 }
 
-function cancelarDesativacao() {
-  if (processandoDesativacao.value) return
-
-  desativacaoPendente.value = null
+const avisos = {
+  ARQUIVADO:
+    'O conjunto deixa de aceitar dado novo. O cadastro e tudo que já ' +
+    'foi ingerido por ele continuam guardados, e dá para reativar depois.',
+  ATIVO: 'O conjunto volta a valer e pode receber dado de novo.',
 }
 
-async function confirmarDesativacao() {
-  if (
-    !desativacaoPendente.value ||
-    processandoDesativacao.value
-  ) {
-    return
-  }
+function mudarSituacaoConjunto(conjunto, situacao) {
+  if (salvando.value || modalAberto.value) return
+
+  const destino = situacaoDe(situacao).nome.toLowerCase()
+
+  pedirConfirmacao({
+    titulo: `Mudar para ${destino}`,
+    mensagem: `Deseja passar “${conjunto.nome}” para ${destino}?`,
+    aviso: avisos[situacao] ?? '',
+    executar: () => controle.alterarSituacaoConjunto(conjunto, situacao),
+  })
+}
+
+function cancelarConfirmacao() {
+  if (confirmacaoEnviada.value || alterandoSituacao.value) return
+  confirmacao.value = null
+}
+
+async function confirmar() {
+  if (!confirmacao.value || confirmacaoEnviada.value) return
 
   confirmacaoEnviada.value = true
 
-  const { tipo, registro } = desativacaoPendente.value
+  const sucesso = await confirmacao.value.executar()
 
-  const sucesso = tipo === 'fonte'
-    ? await controle.alterarStatusFonte(registro)
-    : await controle.alterarStatusConjunto(registro)
-
-  if (sucesso) {
-    finalizarDesativacao()
-  } else {
-    liberarTentativaDesativacao()
-  }
-}
-
-function finalizarDesativacao() {
   confirmacaoEnviada.value = false
-  desativacaoPendente.value = null
-}
-
-function liberarTentativaDesativacao() {
-  confirmacaoEnviada.value = false
+  if (sucesso) confirmacao.value = null
 }
 
 function limparFiltrosConjuntos() {
   buscaConjunto.value = ''
   filtroFonte.value = ''
 }
-
-defineExpose({
-  fecharFormularioFonte,
-  fecharFormularioConjunto,
-  notificar,
-  finalizarDesativacao,
-  liberarTentativaDesativacao,
-})
 </script>
 
 <template>
@@ -442,19 +361,15 @@ defineExpose({
       <header class="cadastros-cabecalho cadastros-secao">
         <div>
           <h1>Fontes de dados</h1>
-
-          <p>
-            Cadastre os órgãos de origem e os conjuntos
-            vinculados a cada fonte.
-          </p>
+          <p>Os órgãos que produzem o dado que entra na plataforma.</p>
         </div>
 
         <button
           type="button"
           class="cadastros-botao cadastros-botao--principal"
           :disabled="carregando || salvando"
+          v-autorizado="'operar'"
           @click="abrirFormularioFonte"
-          v-autorizado="'gerir'"
         >
           <span aria-hidden="true">+</span>
           Nova fonte
@@ -462,24 +377,16 @@ defineExpose({
       </header>
 
       <div class="cadastros-painel">
-        <div
-          v-if="carregando"
-          class="cadastros-estado"
-          role="status"
-        >
-          <span
-            class="cadastros-spinner"
-            aria-hidden="true"
-          ></span>
-
+        <div v-if="carregando" class="cadastros-estado" role="status">
+          <span class="cadastros-spinner" aria-hidden="true"></span>
           <h3>Carregando fontes</h3>
           <p>Aguarde enquanto os dados são consultados.</p>
         </div>
 
-        <div
-          v-else-if="erro"
-          class="cadastros-estado cadastros-estado--erro"
-        >
+        <div v-else-if="erro" class="cadastros-estado cadastros-estado--erro" role="alert">
+          <h3>Não foi possível carregar as fontes</h3>
+          <p>{{ erro }}</p>
+
           <button
             type="button"
             class="cadastros-botao cadastros-botao--principal"
@@ -490,17 +397,9 @@ defineExpose({
           </button>
         </div>
 
-        <div
-          v-else-if="!fontes.length"
-          class="cadastros-estado"
-          role="status"
-        >
+        <div v-else-if="!fontes.length" class="cadastros-estado" role="status">
           <h3>Nenhuma fonte cadastrada</h3>
-
-          <p>
-            Clique em “Nova fonte” para cadastrar
-            o primeiro órgão de origem.
-          </p>
+          <p>Comece por aqui: toda ingestão parte de uma fonte.</p>
         </div>
 
         <template v-else>
@@ -526,23 +425,11 @@ defineExpose({
             </label>
           </div>
 
-          <div
-            v-if="!fontesFiltradas.length"
-            class="cadastros-estado"
-            role="status"
-          >
+          <div v-if="!fontesFiltradas.length" class="cadastros-estado" role="status">
             <h3>Nenhuma fonte encontrada</h3>
+            <p>Nenhuma fonte corresponde à busca “{{ buscaFonte.trim() }}”.</p>
 
-            <p>
-              Nenhuma fonte corresponde à busca
-              “{{ buscaFonte.trim() }}”.
-            </p>
-
-            <button
-              type="button"
-              class="cadastros-botao"
-              @click="buscaFonte = ''"
-            >
+            <button type="button" class="cadastros-botao" @click="buscaFonte = ''">
               Limpar busca
             </button>
           </div>
@@ -554,7 +441,8 @@ defineExpose({
                   <th scope="col">Fonte</th>
                   <th scope="col">Sigla</th>
                   <th scope="col">Conjuntos</th>
-                  <th scope="col">Cadastrado em</th>
+                  <th scope="col">Cadastrada por</th>
+                  <th scope="col">Cadastrada em</th>
                   <th scope="col">Ações</th>
                 </tr>
               </thead>
@@ -563,24 +451,23 @@ defineExpose({
                 <tr
                   v-for="fonte in fontesFiltradas"
                   :key="fonte.id"
-                  :class="{
-                    'cadastros-linha--inativa':
-                      fonte.ativo === false,
-                  }"
+                  :class="{ 'cadastros-linha--inativa': !fonte.ativa }"
                 >
                   <td>
                     <strong>{{ fonte.nome }}</strong>
+                    <small>{{ rotuloEsfera(fonte.esfera) }}</small>
 
-                    <small v-if="fonte.esfera">
-                      {{ fonte.esfera }}
-                    </small>
-
-                    <span
-                      v-if="fonte.ativo === false"
-                      class="cadastros-chip"
+                    <a
+                      v-if="fonte.url"
+                      class="cadastros-link"
+                      :href="fonte.url"
+                      target="_blank"
+                      rel="noopener noreferrer"
                     >
-                      Inativa
-                    </span>
+                      Página oficial
+                    </a>
+
+                    <span v-if="!fonte.ativa" class="cadastros-chip">Inativa</span>
                   </td>
 
                   <td>
@@ -590,23 +477,14 @@ defineExpose({
                   </td>
 
                   <td>
-                    <div class="cadastros-chips">
-                      <span
-                        class="cadastros-chip cadastros-chip--sucesso"
-                      >
-                        {{ quantidadeCadastrada(fonte) }}
-                        {{
-                          quantidadeCadastrada(fonte) === 1
-                            ? 'cadastrado'
-                            : 'cadastrados'
-                        }}
-                      </span>
-                    </div>
+                    <span class="cadastros-chip cadastros-chip--sucesso">
+                      {{ quantidadeCadastrada(fonte) }}
+                      {{ quantidadeCadastrada(fonte) === 1 ? 'conjunto' : 'conjuntos' }}
+                    </span>
                   </td>
 
-                  <td>
-                    {{ formatarData(fonte.cadastradoEm) }}
-                  </td>
+                  <td>{{ fonte.cadastradaPor }}</td>
+                  <td>{{ formatarDataHora(fonte.cadastradaEm) }}</td>
 
                   <td>
                     <div class="cadastros-acoes">
@@ -615,27 +493,22 @@ defineExpose({
                         class="cadastros-botao"
                         :disabled="salvando"
                         :aria-label="`Editar ${fonte.nome}`"
+                        v-autorizado="'operar'"
                         @click="editarFonte(fonte)"
-                        v-autorizado="'gerir'"
                       >
                         Editar
                       </button>
 
                       <button
-                        v-if="typeof fonte.ativo === 'boolean'"
                         type="button"
                         class="cadastros-botao"
+                        :class="{ 'cadastros-botao--perigo': fonte.ativa }"
                         :disabled="salvando"
-                        :class="{
-                          'cadastros-botao--perigo': fonte.ativo,
-                        }"
-                        :aria-label="
-                          `${fonte.ativo ? 'Desativar' : 'Reativar'} ${fonte.nome}`
-                        "
-                        @click="solicitarAlteracaoStatusFonte(fonte)"
+                        :aria-label="`${fonte.ativa ? 'Desativar' : 'Reativar'} ${fonte.nome}`"
                         v-autorizado="'gerir'"
+                        @click="alterarSituacaoFonte(fonte)"
                       >
-                        {{ fonte.ativo ? 'Desativar' : 'Reativar' }}
+                        {{ fonte.ativa ? 'Desativar' : 'Reativar' }}
                       </button>
                     </div>
                   </td>
@@ -657,19 +530,15 @@ defineExpose({
       <header class="cadastros-cabecalho cadastros-secao">
         <div>
           <h1>Conjuntos de dados</h1>
-
-          <p>
-            Consulte os conjuntos de cada fonte e
-            consulte seus metadados de origem.
-          </p>
+          <p>Cada camada que entra na plataforma, com a origem documentada.</p>
         </div>
 
         <button
           type="button"
           class="cadastros-botao cadastros-botao--principal"
-          :disabled="carregando || carregandoConjuntos || salvando"
-          @click="abrirFormularioConjunto()"
+          :disabled="carregando || carregandoConjuntos || salvando || !fontes.length"
           v-autorizado="'operar'"
+          @click="abrirFormularioConjunto()"
         >
           <span aria-hidden="true">+</span>
           Novo conjunto
@@ -677,16 +546,8 @@ defineExpose({
       </header>
 
       <div class="cadastros-painel">
-        <div
-          v-if="carregandoConjuntos"
-          class="cadastros-estado"
-          role="status"
-        >
-          <span
-            class="cadastros-spinner"
-            aria-hidden="true"
-          ></span>
-
+        <div v-if="carregandoConjuntos" class="cadastros-estado" role="status">
+          <span class="cadastros-spinner" aria-hidden="true"></span>
           <h3>Carregando conjuntos</h3>
           <p>Aguarde enquanto os dados são consultados.</p>
         </div>
@@ -694,28 +555,33 @@ defineExpose({
         <div
           v-else-if="erroConjuntos"
           class="cadastros-estado cadastros-estado--erro"
+          role="alert"
         >
+          <h3>Não foi possível carregar os conjuntos</h3>
+          <p>{{ erroConjuntos }}</p>
+
           <button
             type="button"
             class="cadastros-botao cadastros-botao--principal"
             :disabled="salvando"
-            @click="controle.carregarConjuntos()"
+            @click="controle.carregarConjuntos(); controle.carregarTipos()"
           >
             Tentar novamente
           </button>
         </div>
 
-        <div
-          v-else-if="!conjuntos.length"
-          class="cadastros-estado"
-          role="status"
-        >
-          <h3>Nenhum conjunto cadastrado</h3>
+        <div v-else-if="!fontes.length" class="cadastros-estado" role="status">
+          <h3>Cadastre uma fonte primeiro</h3>
+          <p>Todo conjunto pertence a uma fonte, então ela vem antes.</p>
 
-          <p>
-            Clique em “Novo conjunto” para vincular
-            um conjunto a uma fonte.
-          </p>
+          <button type="button" class="cadastros-botao" @click="selecionarAba('fontes')">
+            Ir para fontes
+          </button>
+        </div>
+
+        <div v-else-if="!conjuntos.length" class="cadastros-estado" role="status">
+          <h3>Nenhum conjunto cadastrado</h3>
+          <p>Vincule a primeira camada de dados a uma das fontes.</p>
         </div>
 
         <template v-else>
@@ -747,29 +613,17 @@ defineExpose({
             >
               <option value="">Todas as fontes</option>
 
-              <option
-                v-for="fonte in fontes"
-                :key="fonte.id"
-                :value="fonte.id"
-              >
+              <option v-for="fonte in fontes" :key="fonte.id" :value="fonte.id">
                 {{ fonte.sigla }}
               </option>
             </select>
           </div>
 
-          <div
-            v-if="!conjuntosFiltrados.length"
-            class="cadastros-estado"
-            role="status"
-          >
+          <div v-if="!conjuntosFiltrados.length" class="cadastros-estado" role="status">
             <h3>Nenhum conjunto encontrado</h3>
             <p>Nenhum conjunto corresponde aos filtros.</p>
 
-            <button
-              type="button"
-              class="cadastros-botao"
-              @click="limparFiltrosConjuntos"
-            >
+            <button type="button" class="cadastros-botao" @click="limparFiltrosConjuntos">
               Limpar filtros
             </button>
           </div>
@@ -780,9 +634,9 @@ defineExpose({
                 <tr>
                   <th scope="col">Conjunto</th>
                   <th scope="col">Fonte</th>
-                  <th scope="col">Tipo de camada</th>
-                  <th scope="col">SRS</th>
-                  <th scope="col">Cadastrado em</th>
+                  <th scope="col">Situação</th>
+                  <th scope="col">Entrada</th>
+                  <th scope="col">Cadastrado por</th>
                   <th scope="col">Ações</th>
                 </tr>
               </thead>
@@ -793,27 +647,21 @@ defineExpose({
                   :key="conjunto.id"
                   :class="{
                     'cadastros-linha--inativa':
-                      conjunto.ativo === false ||
-                      obterFonte(conjunto.fonteId)?.ativo === false,
+                      conjunto.situacao === 'ARQUIVADO' ||
+                      obterFonte(conjunto.fonteId)?.ativa === false,
                   }"
                 >
                   <td>
                     <strong>{{ conjunto.nome }}</strong>
 
                     <small>
-                      {{ conjunto.cobertura || '—' }} ·
-                      {{ conjunto.periodicidade || '—' }}
+                      {{ conjunto.tipoNome }} ·
+                      {{ rotuloPeriodicidade(conjunto.periodicidade) }} ·
+                      EPSG:{{ conjunto.srs }}
                     </small>
 
                     <span
-                      v-if="conjunto.ativo === false"
-                      class="cadastros-chip"
-                    >
-                      Inativo
-                    </span>
-
-                    <span
-                      v-if="obterFonte(conjunto.fonteId)?.ativo === false"
+                      v-if="obterFonte(conjunto.fonteId)?.ativa === false"
                       class="cadastros-chip cadastros-chip--aviso"
                     >
                       Fonte inativa
@@ -822,56 +670,55 @@ defineExpose({
 
                   <td>
                     <span class="cadastros-chip cadastros-chip--roxo">
-                      {{ obterFonte(conjunto.fonteId)?.sigla || '—' }}
+                      {{ conjunto.fonteSigla || '—' }}
                     </span>
                   </td>
 
                   <td>
-                    {{ conjunto.tipoCamada }}
-                  </td>
-
-                  <td class="cadastros-mono">
-                    {{ conjunto.srs || '—' }}
+                    <span
+                      class="cadastros-chip"
+                      :class="{
+                        'cadastros-chip--sucesso': conjunto.situacao === 'ATIVO',
+                      }"
+                    >
+                      {{ situacaoDe(conjunto.situacao).nome }}
+                    </span>
                   </td>
 
                   <td>
-                    {{ formatarData(conjunto.cadastradoEm) }}
+                    {{ rotuloEntrada(conjunto.formaEntrada) }}
+
+                    <small v-if="conjunto.apiEndpoint" class="cadastros-mono">
+                      {{ conjunto.apiFormato }}
+                    </small>
                   </td>
+
+                  <td>{{ conjunto.cadastradoPor }}</td>
 
                   <td>
                     <div class="cadastros-acoes">
                       <button
                         type="button"
                         class="cadastros-botao"
-                        :disabled="
-                          salvando ||
-                          obterFonte(conjunto.fonteId)?.ativo !== true
-                        "
+                        :disabled="salvando || conjunto.situacao === 'ARQUIVADO'"
                         :aria-label="`Editar ${conjunto.nome}`"
-                        @click="editarConjunto(conjunto)"
                         v-autorizado="'operar'"
+                        @click="editarConjunto(conjunto)"
                       >
                         Editar
                       </button>
 
                       <button
-                        v-if="typeof conjunto.ativo === 'boolean'"
+                        v-if="proximoPasso(conjunto)"
                         type="button"
                         class="cadastros-botao"
-                        :disabled="
-                          salvando ||
-                          obterFonte(conjunto.fonteId)?.ativo !== true
-                        "
-                        :class="{
-                          'cadastros-botao--perigo': conjunto.ativo,
-                        }"
-                        :aria-label="
-                          `${conjunto.ativo ? 'Desativar' : 'Reativar'} ${conjunto.nome}`
-                        "
-                        @click="solicitarAlteracaoStatusConjunto(conjunto)"
-                        v-autorizado="'gerir'"
+                        :class="{ 'cadastros-botao--perigo': proximoPasso(conjunto).perigo }"
+                        :disabled="salvando"
+                        :aria-label="`${proximoPasso(conjunto).rotulo} ${conjunto.nome}`"
+                        v-autorizado="'operar'"
+                        @click="mudarSituacaoConjunto(conjunto, proximoPasso(conjunto).situacao)"
                       >
-                        {{ conjunto.ativo ? 'Desativar' : 'Reativar' }}
+                        {{ proximoPasso(conjunto).rotulo }}
                       </button>
                     </div>
                   </td>
@@ -888,7 +735,6 @@ defineExpose({
     v-if="formularioFonteAberto"
     :fonte="fonteEmEdicao"
     :fontes="fontes"
-    :conjuntos="conjuntos"
     :salvando="salvandoFonte"
     @fechar="fecharFormularioFonte"
     @salvar="solicitarCadastroFonte"
@@ -898,9 +744,10 @@ defineExpose({
   <FormularioConjunto
     v-if="formularioConjuntoAberto"
     :conjunto="conjuntoEmEdicao"
-    :fontes="fontes"
     :conjuntos="conjuntos"
-    :fonte-id="fonteIdNovoConjunto"
+    :fontes="fontes"
+    :tipos="tipos"
+    :fonte-id-inicial="fonteIdNovoConjunto"
     :salvando="salvandoConjunto"
     @fechar="fecharFormularioConjunto"
     @salvar="solicitarCadastroConjunto"
@@ -908,17 +755,13 @@ defineExpose({
   />
 
   <ModalConfirmacao
-    v-if="desativacaoPendente"
-    :titulo="
-      desativacaoPendente.tipo === 'fonte'
-        ? 'Desativar fonte'
-        : 'Desativar conjunto'
-    "
-    :mensagem="mensagemDesativacao"
-    :aviso="avisoDesativacao"
-    :processando="processandoDesativacao"
-    @cancelar="cancelarDesativacao"
-    @confirmar="confirmarDesativacao"
+    v-if="confirmacao"
+    :titulo="confirmacao.titulo"
+    :mensagem="confirmacao.mensagem"
+    :aviso="confirmacao.aviso"
+    :processando="confirmacaoEnviada || alterandoSituacao"
+    @cancelar="cancelarConfirmacao"
+    @confirmar="confirmar"
   />
 
   <ToastMensagem

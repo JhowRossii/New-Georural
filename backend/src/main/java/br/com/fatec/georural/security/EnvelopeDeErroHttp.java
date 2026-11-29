@@ -1,5 +1,7 @@
 package br.com.fatec.georural.security;
 
+import br.com.fatec.georural.entity.Operacao;
+import br.com.fatec.georural.service.ServicoDeAuditoria;
 import br.com.fatec.georural.config.CorrelacaoFilter;
 import br.com.fatec.georural.dto.ErroResposta;
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,9 +25,11 @@ import java.time.Instant;
 public class EnvelopeDeErroHttp {
 
     private final ObjectMapper json;
+    private final ServicoDeAuditoria auditoria;
 
-    public EnvelopeDeErroHttp(ObjectMapper json) {
+    public EnvelopeDeErroHttp(ObjectMapper json, ServicoDeAuditoria auditoria) {
         this.json = json;
+        this.auditoria = auditoria;
     }
 
     public void naoAutenticado(HttpServletRequest requisicao, HttpServletResponse resposta,
@@ -36,8 +40,16 @@ public class EnvelopeDeErroHttp {
         escrever(requisicao, resposta, HttpStatus.UNAUTHORIZED, mensagem);
     }
 
+    // O 403 nasce na cadeia de filtros, antes do Spring MVC, entao o
+    // interceptador de auditoria nunca chega a rodar nele. Mas aqui ha
+    // ator identificado -- a autenticacao passou, foi a autorizacao que
+    // barrou -- e tentativa barrada de gente conhecida e exatamente o
+    // que um auditor procura. Por isso a trilha e gravada daqui.
     public void acessoNegado(HttpServletRequest requisicao, HttpServletResponse resposta,
                              AccessDeniedException excecao) throws IOException {
+        auditoria.registrar(requisicao, HttpStatus.FORBIDDEN.value(),
+                "ACESSO", Operacao.API_ACCESS, null);
+
         escrever(requisicao, resposta, HttpStatus.FORBIDDEN,
                 "Seu perfil nao permite esta operacao.");
     }
