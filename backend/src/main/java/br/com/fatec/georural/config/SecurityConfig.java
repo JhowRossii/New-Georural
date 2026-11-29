@@ -44,6 +44,18 @@ public class SecurityConfig {
                         // verdade e some com o codigo de correlacao.
                         .requestMatchers("/error").permitAll()
 
+                        // US#11 - a documentacao da API e entregavel
+                        // avaliado no desafio. O navegador abre estas
+                        // rotas por navegacao direta, sem cabecalho
+                        // Authorization, entao atras de autenticacao a
+                        // pagina nem chega a carregar. O que elas expoem
+                        // e o CONTRATO -- rotas e formatos -- nao o dado:
+                        // toda rota de dado continua exigindo token.
+                        // Para fechar, apague estas duas linhas.
+                        .requestMatchers("/v3/api-docs", "/v3/api-docs/**",
+                                         "/v3/api-docs.yaml").permitAll()
+                        .requestMatchers("/swagger-ui.html", "/swagger-ui/**").permitAll()
+
                         // US#06 - catalogo de fontes e conjuntos.
                         .requestMatchers(HttpMethod.POST, "/api/v1/fontes")
                             .hasAnyRole("ADMIN", "GESTOR", "OPERADOR")

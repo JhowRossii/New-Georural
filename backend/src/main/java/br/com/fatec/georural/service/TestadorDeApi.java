@@ -148,7 +148,10 @@ public class TestadorDeApi {
         }
     }
 
-    private static void exigirDestinoPublico(URI uri) {
+    // Publico porque a ColetaPorApi (US#29) busca o MESMO endereco de
+    // verdade. Duas copias desta trava divergiriam no dia em que uma
+    // mudasse -- e a que ficasse para tras seria a porta aberta.
+    public static void exigirDestinoPublico(URI uri) {
         InetAddress destino;
         try {
             destino = InetAddress.getByName(uri.getHost());

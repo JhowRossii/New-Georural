@@ -41,15 +41,20 @@ public class Rodadas {
     private final EtapaExecucaoRepository etapas;
     private final ArquivoBrutoRepository arquivos;
     private final UsuarioRepository usuarios;
+    private final OrdemDasEtapas ordem;
+    private final br.com.fatec.georural.config.RelogioDoBanco relogio;
     private final ObjectMapper json;
 
     public Rodadas(ExecucaoPipelineRepository execucoes, EtapaExecucaoRepository etapas,
                    ArquivoBrutoRepository arquivos, UsuarioRepository usuarios,
+                   OrdemDasEtapas ordem, br.com.fatec.georural.config.RelogioDoBanco relogio,
                    ObjectMapper json) {
         this.execucoes = execucoes;
         this.etapas = etapas;
         this.arquivos = arquivos;
         this.usuarios = usuarios;
+        this.ordem = ordem;
+        this.relogio = relogio;
         this.json = json;
     }
 
@@ -98,6 +103,11 @@ public class Rodadas {
     }
 
     // Inicia uma tentativa da etapa. Tentativa nova nao apaga a anterior.
+    //
+    // US#10: a ordem e exigida AQUI, no unico ponto por onde toda etapa
+    // passa. Poe-la no controller ou na DAG deixaria caminho por fora --
+    // e foi por um caminho por fora que a rodada c24-a25 foi tratada sem
+    // nunca ter sido validada.
     @Transactional
     public EtapaExecucao iniciar(String rodada, Etapa etapa) {
         ExecucaoPipeline execucao = exigirAberta(rodada);
@@ -109,6 +119,8 @@ public class Rodadas {
                     + " desta rodada ja esta em andamento (tentativa "
                     + ultima.get().getTentativa() + "). Aguarde ou reexecute depois que ela encerrar.");
         }
+
+        ordem.exigirPredecessora(execucao.getId(), rodada, etapa);
 
         int tentativa = ultima.map(anterior -> anterior.getTentativa() + 1).orElse(1);
         return etapas.save(new EtapaExecucao(execucao, etapa, tentativa));
@@ -128,7 +140,7 @@ public class Rodadas {
                     + " ja foi encerrada como " + etapa.getSituacao() + ".");
         }
 
-        etapa.encerrar(situacao, mensagem, comoTexto(resultado), Instant.now());
+        etapa.encerrar(situacao, mensagem, comoTexto(resultado), relogio.agora());
         return etapa;
     }
 
@@ -139,7 +151,7 @@ public class Rodadas {
         ExecucaoPipeline execucao = exigir(rodada);
 
         if (execucao.aberta()) {
-            execucao.encerrar(Instant.now());
+            execucao.encerrar(relogio.agora());
             log.info("Rodada {} encerrada.", rodada);
         }
         return execucao;

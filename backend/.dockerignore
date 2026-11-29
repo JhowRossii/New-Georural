@@ -1,0 +1,19 @@
+# Nada daqui entra no contexto de build. A lista repete o .gitignore de
+# proposito: um arquivo pode existir na sua maquina sem estar no Git e
+# ainda assim vazar para dentro da imagem.
+target/
+.env
+.env.*
+!.env.exemplo
+wallet/
+*.sso
+*.p12
+*.jks
+*.pem
+*.key
+tnsnames.ora
+sqlnet.ora
+ojdbc.properties
+.idea/
+*.iml
+*.log

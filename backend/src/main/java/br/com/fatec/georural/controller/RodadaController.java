@@ -8,10 +8,12 @@ import br.com.fatec.georural.dto.response.RodadaResponse;
 import br.com.fatec.georural.entity.Etapa;
 import br.com.fatec.georural.exception.RegraDeNegocioException;
 import br.com.fatec.georural.security.UsuarioAutenticado;
+import br.com.fatec.georural.service.EtapaQualidade;
 import br.com.fatec.georural.service.EtapaTratamento;
 import br.com.fatec.georural.service.EtapaValidacao;
 import br.com.fatec.georural.service.Ingestao;
 import br.com.fatec.georural.service.Inventario;
+import br.com.fatec.georural.service.Pipeline;
 import br.com.fatec.georural.service.QuarentenaService;
 import br.com.fatec.georural.service.Rodadas;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -26,7 +28,8 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
-// A rodada e as etapas dela. US#03.3 e o contrato da M2.2.
+// A rodada e as etapas dela. US#03.3, o contrato da M2.2 e a cadeia da
+// US#10.
 //
 // A consulta por identificador existe por um motivo concreto: e ela que
 // permite a etapa seguinte rodar em outro processo, depois de um
@@ -41,17 +44,22 @@ public class RodadaController {
     private final Inventario inventario;
     private final EtapaValidacao validacao;
     private final EtapaTratamento tratamento;
+    private final EtapaQualidade qualidade;
     private final QuarentenaService quarentena;
+    private final Pipeline pipeline;
 
     public RodadaController(Rodadas rodadas, Ingestao ingestao, Inventario inventario,
                             EtapaValidacao validacao, QuarentenaService quarentena,
-                            EtapaTratamento tratamento) {
+                            EtapaTratamento tratamento, EtapaQualidade qualidade,
+                            Pipeline pipeline) {
         this.rodadas = rodadas;
         this.ingestao = ingestao;
         this.inventario = inventario;
         this.validacao = validacao;
         this.quarentena = quarentena;
         this.tratamento = tratamento;
+        this.qualidade = qualidade;
+        this.pipeline = pipeline;
     }
 
     // US#08.6 -- o que esta rodada separou em quarentena, paginado.
@@ -70,6 +78,19 @@ public class RodadaController {
         return rodadas.estado(rodada);
     }
 
+    // US#10: as etapas automaticas numa chamada so, na ordem, parando na
+    // primeira que nao deixa seguir. A publicacao fica de fora porque e
+    // decisao do gestor (US#15), e o calculo porque exige escolher
+    // indicador e camadas.
+    @PostMapping("/{rodada}/executar")
+    @Auditavel(entidade = "EXECUCAO_PIPELINE")
+    public Pipeline.Resultado executarCadeia(@PathVariable String rodada,
+                                             @AuthenticationPrincipal UsuarioAutenticado autenticado) {
+        var resultado = pipeline.executar(rodada, autenticado.id());
+        ContextoDeAuditoria.depois(resultado);
+        return resultado;
+    }
+
     @PostMapping("/{rodada}/etapas/{etapa}/reexecutar")
     @Auditavel(entidade = "ETAPA_EXECUCAO")
     public RodadaResponse reexecutar(@PathVariable String rodada,
@@ -77,7 +98,7 @@ public class RodadaController {
                                      @AuthenticationPrincipal UsuarioAutenticado autenticado) {
 
         Etapa alvo = etapaValida(etapa);
-        RodadaResponse estado = executar(alvo, rodada, autenticado.id());
+        RodadaResponse estado = rodarEtapa(alvo, rodada, autenticado.id());
         ContextoDeAuditoria.depois(estado);
         return estado;
     }
@@ -91,10 +112,10 @@ public class RodadaController {
     }
 
     // Cada etapa so pode ser reexecutada se tiver quem a execute. Sem
-    // isto, reexecutar VALIDACAO abriria uma tentativa EM_ANDAMENTO que
-    // ninguem encerraria nunca -- e a rodada ficaria presa num estado
-    // que nao corresponde a nada.
-    private RodadaResponse executar(Etapa etapa, String rodada, Long usuarioId) {
+    // isto, reexecutar uma etapa sem dono abriria uma tentativa
+    // EM_ANDAMENTO que ninguem encerraria nunca -- e a rodada ficaria
+    // presa num estado que nao corresponde a nada.
+    private RodadaResponse rodarEtapa(Etapa etapa, String rodada, Long usuarioId) {
         return switch (etapa) {
             case INGESTAO -> {
                 // Reexecutar a ingestao reconta o pacote de proposito: e
@@ -106,9 +127,23 @@ public class RodadaController {
             }
             case VALIDACAO -> validacao.executar(rodada, usuarioId);
             case TRATAMENTO -> tratamento.executar(rodada, usuarioId);
-            case CALCULO, PUBLICACAO -> throw new RegraDeNegocioException(
-                    "A etapa " + etapa + " nao se reexecuta por aqui porque precisa de parametros. "
-                    + "Use POST /rodadas/{rodada}/indicadores/iae para o CALCULO e POST /versoes/{id}/publicar para a PUBLICACAO.");
+            case QUALIDADE -> qualidade.executar(rodada, usuarioId);
+
+            // O calculo roda, mas nao por aqui: ele exige indicador,
+            // camada medida e rodada do insumo. Reexecutar "o calculo"
+            // sem dizer qual seria inventar parametro, e parametro
+            // inventado vira numero errado publicado.
+            case CALCULO -> throw new RegraDeNegocioException(
+                    "O calculo nao se reexecuta por esta rota: ele precisa do indicador e das "
+                    + "camadas. Use POST /api/v1/rodadas/" + rodada
+                    + "/indicadores/{sigla}/calcular, ou .../indicadores/iae.");
+
+            // Publicar de novo e recusado pelo gatilho de imutabilidade,
+            // e isso e a promessa da US#15. Para um numero novo, calcule
+            // uma versao nova e publique essa.
+            case PUBLICACAO -> throw new RegraDeNegocioException(
+                    "A publicacao nao se reexecuta: versao publicada e imutavel. "
+                    + "Calcule uma versao nova e publique ela, em POST /api/v1/versoes/{id}/publicar.");
         };
     }
 
