@@ -1,0 +1,38 @@
+{
+email {$ACME_EMAIL}
+}
+
+# Portal e API na MESMA origem. E o que elimina CORS do projeto inteiro:
+# o navegador nunca faz requisicao para outro dominio.
+{$DOMINIO_PORTAL} {
+encode zstd gzip
+
+handle /api/* {
+reverse_proxy api:8080
+}
+handle /actuator/* {
+reverse_proxy api:8080
+}
+handle /v3/api-docs* {
+reverse_proxy api:8080
+}
+handle /swagger-ui/* {
+reverse_proxy api:8080
+}
+
+# Tudo o mais e o portal. O nginx de dentro dele ja faz o try_files
+# que uma aplicacao de pagina unica precisa.
+handle {
+reverse_proxy frontend:80
+}
+}
+
+# O Keycloak precisa de origem propria: o navegador e redirecionado para
+# ca de verdade, e este endereco vira o campo iss de todo token emitido.
+{$DOMINIO_AUTH} {
+reverse_proxy keycloak:8080
+}
+
+{$DOMINIO_AIRFLOW} {
+reverse_proxy airflow-apiserver:8080
+}

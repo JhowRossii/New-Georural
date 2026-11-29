@@ -1,0 +1,211 @@
+# Pilha de producao do GeoRural, numa VM so.
+#
+# O banco (Oracle Autonomous) e o data lake (OCI Object Storage) NAO estao
+# aqui: continuam onde sempre estiveram. Isto sobe apenas a aplicacao.
+#
+# Nenhum segredo neste arquivo. Tudo vem do .env ao lado, que esta no
+# .gitignore -- criterio de aceitacao da US#11.03.
+name: georural
+
+x-airflow-comum: &airflow-comum
+  image: apache/airflow:3.1.2
+  environment: &airflow-ambiente
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://georural:${POSTGRES_PASSWORD}@postgres/airflow
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: 'http://airflow-apiserver:8080/execution/'
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    # Sem este segredo compartilhado cada container gera uma chave em
+    # memoria e TODA task morre com "Invalid auth token: Signature
+    # verification failed". Custou uma hora na primeira subida local.
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_JWT_SECRET}
+    AIRFLOW__API__BASE_URL: https://${DOMINIO_AIRFLOW}
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: 'admin:admin'
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/config/senhas-admin.json
+    # A API esta ao lado: chamada interna, sem TLS e sem sair da maquina.
+    GEORURAL_API: http://api:8080
+    # Ja o Keycloak e pedido pelo nome interno, mas o token volta com o
+    # iss publico, porque quem fixa o emissor e o KC_HOSTNAME.
+    GEORURAL_ISSUER: http://keycloak:8080/realms/${KEYCLOAK_REALM}
+    GEORURAL_CLIENT_ID: georural-airflow
+    GEORURAL_CLIENT_SECRET: ${GEORURAL_CLIENT_SECRET}
+  volumes:
+    - ../airflow/dags:/opt/airflow/dags
+    - ../airflow/logs:/opt/airflow/logs
+    - ../airflow/config:/opt/airflow/config
+    - ../airflow/verificar.py:/opt/airflow/verificar.py:ro
+  user: "50000:0"
+  depends_on:
+    postgres:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+
+  # ---------- entrada: TLS automatico do Let's Encrypt
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL}
+      DOMINIO_PORTAL: ${DOMINIO_PORTAL}
+      DOMINIO_AUTH: ${DOMINIO_AUTH}
+      DOMINIO_AIRFLOW: ${DOMINIO_AIRFLOW}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-dados:/data
+      - caddy-config:/config
+    networks:
+      georural:
+        # O alias e o que faz a API encontrar o Keycloak pelo nome publico
+        # sem sair da maquina. Sem ele a busca das chaves do token sairia
+        # para a internet e tentaria voltar pelo proprio IP -- a OCI
+        # costuma nao permitir isso, e a falha nao tem mensagem util.
+        aliases:
+          - ${DOMINIO_AUTH}
+          - ${DOMINIO_PORTAL}
+    restart: unless-stopped
+
+  # ---------- portal
+  frontend:
+    build:
+      context: ../../frontend
+      args:
+        # Vazio: portal e API na mesma origem, entao nao ha CORS.
+        VITE_API_URL: ""
+        VITE_KEYCLOAK_URL: https://${DOMINIO_AUTH}
+        VITE_KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+        VITE_KEYCLOAK_CLIENT_ID: georural-front
+    networks: [georural]
+    restart: unless-stopped
+
+  # ---------- API
+  api:
+    build:
+      context: ../../backend
+    environment:
+      TNS_NAME: ${TNS_NAME}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      WALLET_DIR: /app/wallet
+      KEYCLOAK_ISSUER_URI: https://${DOMINIO_AUTH}/realms/${KEYCLOAK_REALM}
+    volumes:
+      # Os dois segredos montados, nunca dentro da imagem.
+      - ${WALLET_HOST_DIR}:/app/wallet:ro
+      # ATENCAO: o key_file dentro do config da OCI precisa apontar para
+      # /home/georural/.oci/<arquivo>, que e o caminho DENTRO do container.
+      - ${OCI_HOST_DIR}:/home/georural/.oci:ro
+    networks: [georural]
+    depends_on:
+      keycloak:
+        condition: service_started
+    restart: unless-stopped
+
+  # ---------- Keycloak
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.1
+    command: ["start", "--optimized=false", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: georural
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      # O emissor fixo. Tem que ser identico ao KEYCLOAK_ISSUER_URI da API.
+      KC_HOSTNAME: https://${DOMINIO_AUTH}
+      # Quem termina o TLS e o Caddy; o Keycloak fala HTTP atras dele e
+      # confia nos cabecalhos X-Forwarded-*.
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ../keycloak/import:/opt/keycloak/data/import:ro
+      - ../keycloak/themes:/opt/keycloak/themes:ro
+    networks: [georural]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------- Postgres: um so, dois bancos
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: georural
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: georural
+    volumes:
+      - pg-dados:/var/lib/postgresql/data
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-bancos.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "georural"]
+      interval: 10s
+      retries: 5
+      start_period: 10s
+    networks: [georural]
+    restart: unless-stopped
+
+  # ---------- Airflow
+  airflow-init:
+    <<: *airflow-comum
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        mkdir -p /opt/airflow/logs /opt/airflow/dags /opt/airflow/config
+        chown -R "50000:0" /opt/airflow/logs /opt/airflow/config
+        exec /entrypoint airflow db migrate
+    user: "0:0"
+    restart: "no"
+
+  airflow-apiserver:
+    <<: *airflow-comum
+    command: api-server
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks: [georural]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-comum
+    command: scheduler
+    networks: [georural]
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-dag-processor:
+    <<: *airflow-comum
+    command: dag-processor
+    networks: [georural]
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-triggerer:
+    <<: *airflow-comum
+    command: triggerer
+    networks: [georural]
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  caddy-dados:
+  caddy-config:
+  pg-dados:
+
+networks:
+  georural:

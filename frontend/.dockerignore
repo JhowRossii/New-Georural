@@ -1,0 +1,14 @@
+# O .env e o mais importante daqui. Sem esta linha o COPY . . levaria o
+# .env de desenvolvimento para dentro do build, e o Vite assaria
+# VITE_KEYCLOAK_URL=http://localhost:8280 no pacote publicado -- o portal
+# no ar tentaria logar na sua maquina.
+.env
+.env.*
+!.env.exemplo
+
+node_modules
+dist
+.git
+*.log
+Dockerfile
+.dockerignore
