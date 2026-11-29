@@ -1,19 +1,29 @@
 import api from './api'
 
+// Acervo da zona bruta, no contrato /api/v1.
+//
+// Duas mudancas de contrato que a tela sente:
+//   1. O envio aceita VARIOS arquivos numa requisicao so
+//      (@RequestParam "arquivos"), e devolve o desfecho de cada um --
+//      aceito, duplicado, formato recusado, vazio. Antes era um por
+//      requisicao e essa informacao se perdia. E a US#34 de graca.
+//   2. Nao existe listagem global: so por conjunto. Ver o comentario
+//      de listarDeTodos abaixo.
+
 function validarId(valor) {
   const id = String(valor ?? '').trim()
 
-  if (
-    !/^[1-9]\d*$/.test(id) ||
-    (
-      typeof valor === 'number' &&
-      !Number.isSafeInteger(valor)
-    )
-  ) {
+  if (!/^[1-9]\d*$/.test(id) || (typeof valor === 'number' && !Number.isSafeInteger(valor))) {
     throw new Error('Informe um identificador válido.')
   }
 
   return id
+}
+
+function itens(data) {
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data?.itens)) return data.itens
+  return []
 }
 
 export function prepararArquivosUpload(arquivos) {
@@ -25,14 +35,12 @@ export function prepararArquivosUpload(arquivos) {
 
   for (const arquivo of lista) {
     if (!(arquivo instanceof File) || !arquivo.size) {
-      throw new Error(
-        'Selecione arquivos que não estejam vazios.',
-      )
+      throw new Error('Selecione arquivos que não estejam vazios.')
     }
 
-    if (!/\.(zip|gpkg|geojson)$/i.test(arquivo.name)) {
+    if (!/\.(zip|gpkg|geojson|json|csv|xml)$/i.test(arquivo.name)) {
       throw new Error(
-        `Formato não aceito: ${arquivo.name}. Envie .zip, .gpkg ou .geojson.`,
+        `Formato não aceito: ${arquivo.name}. Envie .zip, .gpkg, .geojson, .json, .csv ou .xml.`,
       )
     }
   }
@@ -40,122 +48,122 @@ export function prepararArquivosUpload(arquivos) {
   return lista
 }
 
-export const arquivoService = {
-  async listar(nome, situacao, { signal } = {}) {
-    const params = {}
+// Paliativo: a API nova nao tem rota de listagem global de arquivos, e
+// duas telas precisam de uma. Varre os conjuntos e junta. Teto de 100
+// conjuntos e 200 arquivos por conjunto para nao virar varredura
+// infinita; quando existir /api/v1/arquivos, isto some.
+export async function listarDeTodos({ signal } = {}) {
+  const { data: resposta } = await api.get('/api/v1/conjuntos', {
+    params: { tamanho: 100 },
+    signal,
+  })
 
-    if (nome) params.nome = nome
-    if (situacao) params.situacao = situacao
+  const conjuntos = itens(resposta)
+  const todos = []
 
-    const { data } = await api.get('/api/arquivos', {
-      params,
+  for (const conjunto of conjuntos) {
+    const { data } = await api.get(`/api/v1/conjuntos/${conjunto.id}/arquivos`, {
+      params: { tamanho: 200 },
       signal,
     })
 
+    for (const arquivo of itens(data)) {
+      todos.push({
+        ...arquivo,
+        conjuntoId: conjunto.id,
+        conjuntoNome: conjunto.nome,
+        fonteSigla: conjunto.fonteSigla,
+        tipoCodigo: conjunto.tipoCodigo,
+      })
+    }
+  }
+
+  return todos
+}
+
+export const arquivoService = {
+  // A assinatura antiga era listar(nome, situacao). Os dois filtros
+  // nao existem mais no servidor; a filtragem passa a ser na tela,
+  // sobre a lista ja carregada.
+  async listar(_nome, _situacao, { signal } = {}) {
+    return listarDeTodos({ signal })
+  },
+
+  async porConjunto(conjuntoId, { competencia, pagina, tamanho, signal } = {}) {
+    const { data } = await api.get(
+      `/api/v1/conjuntos/${validarId(conjuntoId)}/arquivos`,
+      { params: { competencia, pagina, tamanho }, signal },
+    )
     return data
   },
 
   async detalhe(id, { signal } = {}) {
-    const { data } = await api.get(
-      `/api/arquivos/${validarId(id)}`,
-      { signal },
-    )
-
+    const { data } = await api.get(`/api/v1/arquivos/${validarId(id)}`, { signal })
     return data
   },
 
-  // Recebimento na zona bruta: um arquivo por requisição.
-  async enviar(arquivos, { conId, signal } = {}) {
+  // Um POST so, com todos os arquivos. Devolve RespostaDoEnvio, que
+  // tem totais e o desfecho de cada arquivo; o retorno mantem o
+  // formato de lista que as telas ja esperavam, e o objeto inteiro fica
+  // em .resposta para quem quiser os totais.
+  async enviar(arquivos, { conId, competencia, signal } = {}) {
     const conjuntoId = validarId(conId)
 
-    const itens =
-      arquivos instanceof Blob
-        ? [arquivos]
-        : Array.from(arquivos ?? [])
+    const itensEnvio = arquivos instanceof Blob ? [arquivos] : Array.from(arquivos ?? [])
 
-    if (
-      !itens.length ||
-      itens.some(
-        arquivo =>
-          !(arquivo instanceof Blob) ||
-          !arquivo.size,
-      )
-    ) {
-      throw new Error(
-        'Selecione arquivos que não estejam vazios.',
-      )
+    if (!itensEnvio.length || itensEnvio.some((a) => !(a instanceof Blob) || !a.size)) {
+      throw new Error('Selecione arquivos que não estejam vazios.')
     }
 
-    const resultados = []
-
-    for (const arquivo of itens) {
-      const formData = new FormData()
-
-      formData.append('arquivo', arquivo)
-      formData.append('conId', conjuntoId)
-
-      const { data } = await api.post(
-        '/api/arquivos/brutos/upload',
-        formData,
-        {
-          signal,
-          timeout: 60000,
-        },
-      )
-
-      resultados.push(data)
+    const formData = new FormData()
+    for (const arquivo of itensEnvio) {
+      formData.append('arquivos', arquivo)
     }
+    if (competencia) formData.append('competencia', competencia)
 
-    return resultados
+    const { data } = await api.post(
+      `/api/v1/conjuntos/${conjuntoId}/arquivos`,
+      formData,
+      // Teto alto de proposito: um pacote estadual do SICAR passa de
+      // 1 GB e o servidor aceita ate 2 GB.
+      { signal, timeout: 1800000 },
+    )
+
+    const lista = data?.arquivos ?? []
+    lista.resposta = data
+    return lista
   },
 
   async baixarOriginal(id, { signal } = {}) {
-    const { data } = await api.get(
-      `/api/arquivos/${validarId(id)}/download`,
-      {
-        signal,
-        responseType: 'blob',
-        timeout: 60000,
-      },
-    )
-
+    const { data } = await api.get(`/api/v1/arquivos/${validarId(id)}/download`, {
+      signal,
+      responseType: 'blob',
+      timeout: 1800000,
+    })
     return data
   },
 
-  async enviarIngestao(
-    arquivos,
-    conjuntoId,
-    { signal } = {},
-  ) {
-    const id = validarId(conjuntoId)
-    const itens = prepararArquivosUpload(arquivos)
-    const formData = new FormData()
-
-    formData.append('conjuntoId', id)
-
-    for (const arquivo of itens) {
-      formData.append('files', arquivo)
-    }
-
-    const { data } = await api.post(
-      '/api/ingestao/upload',
-      formData,
-      {
-        signal,
-        timeout: 60000,
-      },
-    )
-
-    return data
+  // Mesma porta do enviar: o fluxo de ingestao e o de upload viraram um
+  // so no back novo.
+  async enviarIngestao(arquivos, conjuntoId, { competencia, signal } = {}) {
+    prepararArquivosUpload(arquivos)
+    return this.enviar(arquivos, { conId: conjuntoId, competencia, signal })
   },
 
   async processar(id, { signal } = {}) {
     const { data } = await api.post(
-      `/api/arquivos/${validarId(id)}/processar`,
+      `/api/v1/arquivos/${validarId(id)}/processar`,
       undefined,
-      { signal },
+      { signal, timeout: 600000 },
     )
+    return data
+  },
 
+  async conteudo(id, { pagina, tamanho, signal } = {}) {
+    const { data } = await api.get(`/api/v1/arquivos/${validarId(id)}/conteudo`, {
+      params: { pagina, tamanho },
+      signal,
+    })
     return data
   },
 }

@@ -302,10 +302,6 @@ onBeforeUnmount(() => {
     <main class="aud-pagina">
       <header class="aud-cabecalho">
         <h1>Linhagem e auditoria</h1>
-        <p>
-          Parta de um resultado publicado e percorra a trilha até os arquivos de origem —
-          para comprovar como aquele número foi produzido.
-        </p>
       </header>
 
       <section class="aud-card aud-filtros" :aria-busy="carregando">

@@ -102,10 +102,6 @@ onBeforeUnmount(() => controle?.abort())
     <main class="pg-pagina" :aria-busy="carregando">
       <header class="pg-cabecalho">
         <h1>O que mudou entre duas versões</h1>
-        <p>
-          Compare versões publicadas do mesmo indicador e consulte os motivos das mudanças por
-          imóvel. As diferenças representam B − A.
-        </p>
       </header>
       <form class="pg-filtros" @submit.prevent="comparar(0)">
         <label class="pg-campo"
@@ -153,7 +149,7 @@ onBeforeUnmount(() => controle?.abort())
         </button>
       </p>
       <p v-if="!carregando && !erro && disponiveis.length < 2">
-        São necessárias duas versões publicadas com resultados do mesmo indicador.
+        Ainda não há duas versões publicadas deste indicador para comparar.
       </p>
       <template v-if="resultado">
         <section class="pg-bloco">
@@ -176,7 +172,7 @@ onBeforeUnmount(() => controle?.abort())
           </article>
           <p v-if="!resultado.motivos?.length">Nenhum motivo de mudança registrado.</p>
           <div v-if="resultado.lacunas?.length">
-            <h3>Lacunas de rastreabilidade</h3>
+              <h3>O que não foi possível rastrear</h3>
             <ul>
               <li v-for="lacuna in resultado.lacunas" :key="lacuna">{{ lacuna }}</li>
             </ul>

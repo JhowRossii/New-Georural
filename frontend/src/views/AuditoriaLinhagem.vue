@@ -8,6 +8,7 @@ import ModalDetalheAuditoria from '../components/ModalDetalheAuditoria.vue'
 import {
   OPERACOES_AUDITORIA as OPERACOES,
   ENTIDADES_AUDITORIA as ENTIDADES,
+  ROTULOS_ENTIDADE as ROTULOS,
 } from '../services/historicoAcoesService'
 
 import { criarControleHistorico } from '../services/historicoAcoesControleService'
@@ -116,12 +117,6 @@ onBeforeUnmount(controle.destruir)
       <header class="pg-cabecalho">
         <h1>Quem fez o quê, e quando</h1>
 
-        <p>
-          Tudo que aconteceu na plataforma, na ordem em que aconteceu —
-          envio de arquivo, mudança de regra, execução, publicação,
-          download e acesso à API. Cada linha guarda o responsável,
-          o IP e o estado antes e depois.
-        </p>
       </header>
 
       <section
@@ -160,13 +155,13 @@ onBeforeUnmount(controle.destruir)
               :key="codigo"
               :value="codigo"
             >
-              {{ codigo }} — {{ rotulo }}
+              {{ rotulo }}
             </option>
           </select>
         </label>
 
         <label class="pg-campo">
-          <span>Entidade nesta página</span>
+          <span>Entidade</span>
 
           <select v-model="entidade">
             <option value="">Qualquer entidade</option>
@@ -176,7 +171,7 @@ onBeforeUnmount(controle.destruir)
               :key="item"
               :value="item"
             >
-              {{ item }}
+              {{ ROTULOS[item] ?? item }}
             </option>
           </select>
         </label>
@@ -215,9 +210,6 @@ onBeforeUnmount(controle.destruir)
         </button>
       </section>
 
-      <p class="aud-alcance">
-        Busca, entidade e resumo consideram os registros da página carregada.
-      </p>
 
       <p
         v-if="arquivoBrutoId"
@@ -263,7 +255,7 @@ onBeforeUnmount(controle.destruir)
           </strong>
 
           <span class="aud-kpi-m">
-            INSERT, UPDATE e DELETE nesta página
+            criações, alterações e exclusões
           </span>
         </article>
 
@@ -275,19 +267,19 @@ onBeforeUnmount(controle.destruir)
           </strong>
 
           <span class="aud-kpi-m">
-            pessoas e integrações nesta página
+            pessoas e integrações
           </span>
         </article>
 
         <article class="pg-bloco aud-kpi">
-          <span class="aud-kpi-k">Autor AIRFLOW</span>
+          <span class="aud-kpi-k">Feito pelo Airflow</span>
 
           <strong class="aud-kpi-v">
             {{ fmtInteiro(resumo.peloAirflow) }}
           </strong>
 
           <span class="aud-kpi-m">
-            responsável registrado como AIRFLOW
+            ações automáticas do pipeline
           </span>
         </article>
 
@@ -304,7 +296,7 @@ onBeforeUnmount(controle.destruir)
           </strong>
 
           <span class="aud-kpi-m">
-            registros DELETE nesta página
+            registros apagados
           </span>
         </article>
       </section>
@@ -443,7 +435,7 @@ onBeforeUnmount(controle.destruir)
         class="pg-bloco"
       >
         <p class="pg-vazio">
-          Nenhum registro encontrado nesta página com os filtros selecionados.
+          Nenhum registro encontrado com os filtros selecionados.
         </p>
       </div>
 

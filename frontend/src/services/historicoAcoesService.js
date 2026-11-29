@@ -27,6 +27,19 @@ export const ENTIDADES_AUDITORIA = [
   'FONTE_DO_DADO',
 ]
 
+// Rotulo de tela de cada entidade. O codigo continua sendo o valor
+// enviado ao backend; isto e so o que a pessoa le no filtro.
+export const ROTULOS_ENTIDADE = {
+  VERSAO: 'Versão',
+  REGRA_CALCULO: 'Regra de cálculo',
+  PARAMETRO_REGRA_CALCULO: 'Parâmetro da regra',
+  ARQUIVO_BRUTO: 'Arquivo recebido',
+  CONJUNTO_DADOS: 'Conjunto de dados',
+  EXECUCAO_PIPELINE: 'Execução do pipeline',
+  USUARIO: 'Usuário',
+  FONTE_DO_DADO: 'Fonte de dados',
+}
+
 export function consultaHistoricoCancelada(erro) {
   return erro?.code === 'ERR_CANCELED' || erro?.name === 'AbortError'
 }

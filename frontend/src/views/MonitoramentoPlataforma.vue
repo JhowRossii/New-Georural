@@ -130,10 +130,6 @@ onBeforeUnmount(() => {
     <main class="pg-pagina">
       <header class="pg-cabecalho">
         <h1>Saúde da plataforma</h1>
-        <p>
-          Os cinco componentes, o que eles estão consumindo e o que andou devagar
-          ou quebrou no ambiente monitorado.
-        </p>
       </header>
 
       <section class="pg-filtros" aria-label="Controles de monitoramento">

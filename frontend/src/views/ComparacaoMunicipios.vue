@@ -173,11 +173,6 @@ onBeforeUnmount(() => { sequencia++ })
     <main class="pg-pagina">
       <header class="pg-cabecalho">
         <h1>Comparação entre municípios</h1>
-        <p>
-          Resultados agregados por município em um indicador. A ordenação
-          <strong>pior primeiro</strong> ajusta-se automaticamente ao sentido do
-          indicador selecionado.
-        </p>
       </header>
 
       <section class="pg-filtros" aria-label="Filtros de comparação">
@@ -290,7 +285,7 @@ onBeforeUnmount(() => { sequencia++ })
                 Da esquerda (pior) para a direita (melhor)
               </template>
               <template v-else>
-                Valor baixo é favorável neste indicador; a faixa da esquerda representa o melhor desempenho
+                Da esquerda (melhor) para a direita (pior)
               </template>
             </p>
           </div>
