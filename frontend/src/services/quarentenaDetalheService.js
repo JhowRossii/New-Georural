@@ -66,6 +66,7 @@ export function prepararDetalheQuarentena(dados, registroId) {
         chave: 'tipo',
         titulo: 'Tipo de inconsistência',
         valor: texto(
+          dados.regra ??
           dados.codigoRegra ??
           dados.tipoRegra ??
           dados.tipo ??
@@ -82,37 +83,36 @@ export function prepararDetalheQuarentena(dados, registroId) {
         titulo: 'Valor recebido',
         valor: (() => {
           const valor = obterCampoOriginal(
-            dados.dadoOriginal,
-            dados.colunaErro,
+            dados.registro,
+            dados.campo,
           )
 
-          return valor === null ? 'null' : texto(valor)
+          return texto(dados.valor ?? valor)
         })(),
       },
       {
         chave: 'regra',
         titulo: 'Regra violada',
-        valor: texto(dados.nomeRegra ?? dados.regra?.nome),
+        valor: texto(dados.regraFrase ?? dados.regra),
       },
       {
         chave: 'situacao',
         titulo: 'Situação',
-        valor: texto(dados.situacao ?? dados.status),
+        valor: 'Em quarentena',
       },
       {
-        chave: 'arquivo',
-        titulo: 'Arquivo de origem',
+        chave: 'camada',
+        titulo: 'Camada',
         valor: texto(
-          dados.nomeArquivoBruto ??
-          dados.nomeArquivo ??
-          dados.arquivo?.nomeOriginal ??
-          dados.arquivo?.nome,
+          dados.camada,
         ),
       },
+      { chave: 'diagnostico', titulo: 'Diagnóstico', valor: texto(dados.diagnostico) },
+      { chave: 'detectadoEm', titulo: 'Detectado em', valor: texto(dados.detectadoEm) },
       {
         chave: 'original',
         titulo: 'Dado original recebido',
-        valor: texto(lerDadoOriginal(dados.dadoOriginal)),
+        valor: texto(lerDadoOriginal(dados.registro)),
       },
     ],
     motivo: texto(dados.motivoErro ?? dados.motivo),

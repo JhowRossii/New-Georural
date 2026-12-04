@@ -22,6 +22,8 @@ except ImportError:
     from airflow.operators.python import get_current_context
 
 import georural_api as api
+from airflow.exceptions import AirflowSkipException
+
 
 
 @dag(
@@ -60,13 +62,20 @@ def georural_pipeline():
                 passo.get("etapa", ""), passo.get("situacao", ""),
                 passo.get("mensagem", "")))
 
-        if resultado.get("completou"):
+        passos = resultado.get("passos", [])
+        permitidas = {"JA_CONCLUIDA", "CONCLUIDA", "COM_RESSALVA"}
+        if resultado.get("completou") is True and passos and all(
+                p.get("situacao") in permitidas for p in passos):
             print("A cadeia automatica rodou ate o fim.")
+        elif (resultado.get("completou") is False
+              and resultado.get("parouEm") in {"CALCULO", "PUBLICACAO"}
+              and passos and passos[-1].get("etapa") == resultado.get("parouEm")
+              and passos[-1].get("situacao") == "MANUAL"
+              and all(p.get("situacao") in permitidas for p in passos[:-1])):
+            raise AirflowSkipException("Aguardando calculo ou publicacao; cadeia incompleta.")
         else:
-            # Nao e falha: CALCULO precisa de regra escolhida por gente,
-            # e PUBLICACAO e decisao.
-            print("Parou em {}, que nao e automatica. Isto NAO e falha.".format(
-                resultado.get("parouEm")))
+            raise RuntimeError("Pipeline incompleto ou falhou em {}: {}".format(
+                resultado.get("parouEm"), passos[-1].get("mensagem") if passos else "sem passos"))
         return rodada
 
     @task(trigger_rule="all_done")
@@ -78,13 +87,25 @@ def georural_pipeline():
         # all_done: encerra mesmo se a cadeia falhou. Um conjunto so
         # admite uma rodada aberta por vez -- deixar aberta travaria
         # todos os arquivos seguintes desse conjunto.
-        try:
-            api.encerrar(rodada)
-            print("Rodada {} encerrada.".format(rodada))
-        except api.ErroDaApi as erro:
-            print("Nao deu para encerrar {}: {}".format(rodada, erro))
-
+        estado = api.estado(rodada)
+        if estado.get("requerIndicador") is True:
+            ultimas = {}
+            for etapa in estado.get("etapas", []):
+                nome = etapa["nome"]
+                if nome not in ultimas or etapa["tentativa"] > ultimas[nome]["tentativa"]:
+                    ultimas[nome] = etapa
+            falha = any(e.get("situacao") == "FALHOU" for e in ultimas.values())
+            v = ultimas.get("VALIDACAO", {})
+            q = ultimas.get("QUALIDADE", {})
+            falha = falha or bool(v and v.get("situacao") == "COM_RESSALVA" and not (v.get("resultado") or {}).get("aptoParaTratamento"))
+            if not falha and ultimas.get("PUBLICACAO", {}).get("situacao") != "CONCLUIDA":
+                print("Rodada mantida aberta: indicador pendente.")
+                return
+        api.encerrar(rodada)
         final = api.estado(rodada)
+        if final.get("aberta") is not False:
+            raise RuntimeError("Rodada {} nao foi encerrada.".format(rodada))
+        print("Rodada {} encerrada.".format(rodada))
         for etapa in final.get("etapas", []):
             print("  {:<12} {}".format(etapa.get("nome", ""), etapa.get("situacao", "")))
 

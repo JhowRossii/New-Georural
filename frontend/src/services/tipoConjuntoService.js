@@ -76,13 +76,13 @@ export const tipoConjuntoService = {
   async listar({ signal } = {}) {
     const { data } = await api.get('/api/v1/tipos-conjunto', { signal })
 
-    if (!Array.isArray(data) || !data.length) {
+    if (!Array.isArray(data?.itens) || !data.itens.length) {
       throw new Error(
         'A API não retornou os tipos de conjunto. Sem eles não é ' +
         'possível cadastrar um conjunto.',
       )
     }
 
-    return data.map(adaptarTipo)
+    return data.itens.map(adaptarTipo)
   },
 }

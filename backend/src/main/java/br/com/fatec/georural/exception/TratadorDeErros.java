@@ -28,6 +28,12 @@ public class TratadorDeErros {
 
     private static final Logger log = LoggerFactory.getLogger(TratadorDeErros.class);
 
+    private final br.com.fatec.georural.service.RegistroDeRequisicoes registro;
+
+    public TratadorDeErros(br.com.fatec.georural.service.RegistroDeRequisicoes registro) {
+        this.registro = registro;
+    }
+
     // AccessDeniedException lancada dentro de um controller e RuntimeException
     // como qualquer outra: sem este tratador ela cai no generico e volta 500.
     // No projeto anterior isso fez o cliente do Airflow repetir tres vezes uma
@@ -141,8 +147,13 @@ public class TratadorDeErros {
                 "Erro inesperado. Informe o codigo desta mensagem ao suporte.", requisicao);
     }
 
+    // US#30: todo erro do MVC passa por aqui, entao este e o unico
+    // ponto que precisa alimentar a tela de erros recentes.
     private ResponseEntity<ErroResposta> montar(HttpStatus status, String mensagem,
                                                 HttpServletRequest requisicao) {
+        registro.registrarErro(requisicao.getMethod(), requisicao.getRequestURI(),
+                status.value(), mensagem, status.getReasonPhrase());
+
         return ResponseEntity.status(status).body(new ErroResposta(
                 status.value(),
                 status.getReasonPhrase(),

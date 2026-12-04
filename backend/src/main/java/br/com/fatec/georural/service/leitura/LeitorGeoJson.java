@@ -34,7 +34,8 @@ public class LeitorGeoJson {
                           List<String> propriedades,
                           List<Map<String, String>> registros,
                           long total, boolean completa,
-                          Double lonMin, Double latMin, Double lonMax, Double latMax) {
+                          Double lonMin, Double latMin, Double lonMax, Double latMax,
+                          List<java.util.Set<String>> numerosNativosPorLinha) {
     }
 
     public Colecao ler(Path arquivo, int tetoDeRegistros) throws IOException {
@@ -65,6 +66,7 @@ public class LeitorGeoJson {
 
         var propriedades = new ArrayList<String>();
         var registros = new ArrayList<Map<String, String>>();
+        var numeros = new ArrayList<java.util.Set<String>>();
         var caixa = new Caixa();
         String geometria = null;
 
@@ -82,12 +84,13 @@ public class LeitorGeoJson {
                     }
                 });
                 registros.add(registro);
+                numeros.add(numerosNativos(feicao.get("properties")));
             }
         }
 
         return new Colecao(tipo, epsg(raiz), geometria, propriedades, registros,
                 feicoes.size(), registros.size() >= feicoes.size(),
-                caixa.lonMin, caixa.latMin, caixa.lonMax, caixa.latMax);
+                caixa.lonMin, caixa.latMin, caixa.lonMax, caixa.latMax, numeros);
     }
 
     private Colecao umaFeicao(JsonNode feicao, String tipo) {
@@ -98,7 +101,17 @@ public class LeitorGeoJson {
         return new Colecao(tipo, epsg(feicao),
                 nomeDaGeometria(feicao.path("geometry").get("type")),
                 new ArrayList<>(registro.keySet()), List.of(registro), 1, true,
-                caixa.lonMin, caixa.latMin, caixa.lonMax, caixa.latMax);
+                caixa.lonMin, caixa.latMin, caixa.lonMax, caixa.latMax, List.of(numerosNativos(feicao.get("properties"))));
+    }
+
+    private static java.util.Set<String> numerosNativos(JsonNode propriedades) {
+        var campos = new java.util.HashSet<String>();
+        if (propriedades != null && propriedades.isObject()) {
+            propriedades.propertyStream().forEach(p -> {
+                if (p.getValue().isNumber()) campos.add(p.getKey());
+            });
+        }
+        return campos;
     }
 
     private static Map<String, String> propriedadesDe(JsonNode propriedades) {

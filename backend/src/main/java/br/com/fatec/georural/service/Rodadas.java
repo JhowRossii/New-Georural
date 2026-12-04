@@ -44,6 +44,8 @@ public class Rodadas {
     private final OrdemDasEtapas ordem;
     private final br.com.fatec.georural.config.RelogioDoBanco relogio;
     private final ObjectMapper json;
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager em;
 
     public Rodadas(ExecucaoPipelineRepository execucoes, EtapaExecucaoRepository etapas,
                    ArquivoBrutoRepository arquivos, UsuarioRepository usuarios,
@@ -74,7 +76,7 @@ public class Rodadas {
 
         String identificador = ExecucaoPipeline.identificador(conjunto.getId(), arquivoId);
 
-        var existente = execucoes.findByRodada(identificador);
+        var existente = execucoes.bloquearPorRodada(identificador);
         if (existente.isPresent()) {
             ExecucaoPipeline rodada = existente.get();
             if (!rodada.aberta()) {
@@ -110,7 +112,9 @@ public class Rodadas {
     // nunca ter sido validada.
     @Transactional
     public EtapaExecucao iniciar(String rodada, Etapa etapa) {
-        ExecucaoPipeline execucao = exigirAberta(rodada);
+        ExecucaoPipeline execucao = bloquear(rodada);
+        if (!execucao.aberta()) throw new RegraDeNegocioException("Rodada encerrada: " + rodada);
+        exigirSemEtapaAtiva(execucao);
 
         var ultima = etapas.findFirstByExecucao_IdAndNomeOrderByTentativaDesc(execucao.getId(), etapa);
 
@@ -123,7 +127,20 @@ public class Rodadas {
         ordem.exigirPredecessora(execucao.getId(), rodada, etapa);
 
         int tentativa = ultima.map(anterior -> anterior.getTentativa() + 1).orElse(1);
-        return etapas.save(new EtapaExecucao(execucao, etapa, tentativa));
+        return etapas.saveAndFlush(new EtapaExecucao(execucao, etapa, tentativa));
+    }
+
+    @Transactional
+    public EtapaExecucao iniciarPublicacao(String rodada, Long versaoId) {
+        var execucao = bloquear(rodada);
+        ordem.exigirVersaoPublicavel(execucao.getId(), rodada, versaoId);
+        return iniciar(rodada, Etapa.PUBLICACAO);
+    }
+
+    @Transactional(readOnly = true)
+    public void exigirVersaoPublicavel(String rodada, Long versaoId) {
+        var execucao = exigirAberta(rodada);
+        ordem.exigirVersaoPublicavel(execucao.getId(), rodada, versaoId);
     }
 
     // Encerra a tentativa, gravando no banco TUDO que a etapa seguinte
@@ -135,6 +152,8 @@ public class Rodadas {
         EtapaExecucao etapa = etapas.findById(etapaId)
                 .orElseThrow(() -> new RegistroNaoEncontradoException("A etapa", etapaId));
 
+        bloquear(etapa.getExecucao().getRodada());
+        em.refresh(etapa);
         if (etapa.getSituacao().encerrada()) {
             throw new RegraDeNegocioException("Esta tentativa da etapa " + etapa.getNome()
                     + " ja foi encerrada como " + etapa.getSituacao() + ".");
@@ -148,9 +167,25 @@ public class Rodadas {
     // via do indice unico sobre a expressao.
     @Transactional
     public ExecucaoPipeline encerrar(String rodada) {
-        ExecucaoPipeline execucao = exigir(rodada);
+        ExecucaoPipeline execucao = bloquear(rodada);
+        exigirSemEtapaAtiva(execucao);
 
         if (execucao.aberta()) {
+            Etapa terminal = Etapa.PUBLICACAO;
+            boolean falha = false;
+            for (Etapa nome : Etapa.values()) {
+                if (nome.ordinal() > terminal.ordinal()) break;
+                var ultima = etapas.findFirstByExecucao_IdAndNomeOrderByTentativaDesc(execucao.getId(), nome);
+                if (ultima.isPresent() && (ultima.get().getSituacao() == SituacaoEtapa.FALHOU
+                        || (nome == Etapa.VALIDACAO && !OrdemDasEtapas.validacaoApta(ultima.get()))
+                        )) {
+                    falha = true; break;
+                }
+                if (!ordem.concluidaValida(execucao.getId(), rodada, nome)) break;
+            }
+            if (!falha && !ordem.concluidaValida(execucao.getId(), rodada, terminal)) {
+                throw new RegraDeNegocioException("Rodada com etapas obrigatorias pendentes: " + rodada);
+            }
             execucao.encerrar(relogio.agora());
             log.info("Rodada {} encerrada.", rodada);
         }
@@ -209,7 +244,11 @@ public class Rodadas {
                 execucao.getAbertaPor().getNome(),
                 execucao.getAbertaEm(),
                 execucao.getEncerradaEm(),
-                tentativas);
+                tentativas, requerIndicador(execucao));
+    }
+
+    private boolean requerIndicador(ExecucaoPipeline execucao) {
+        return true;
     }
 
     private EtapaResponse comoResposta(EtapaExecucao etapa) {
@@ -232,6 +271,19 @@ public class Rodadas {
                         + "\". Encerre-a antes de comecar outra.");
             }
         });
+    }
+
+    private ExecucaoPipeline bloquear(String rodada) {
+        var execucao = execucoes.bloquearPorRodada(rodada)
+                .orElseThrow(() -> new RegistroNaoEncontradoException("A rodada", rodada));
+        em.refresh(execucao, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        return execucao;
+    }
+
+    private void exigirSemEtapaAtiva(ExecucaoPipeline execucao) {
+        if (etapas.existsByExecucao_IdAndSituacao(execucao.getId(), SituacaoEtapa.EM_ANDAMENTO)) {
+            throw new RegraDeNegocioException("Existe uma etapa em andamento na rodada " + execucao.getRodada());
+        }
     }
 
     private ExecucaoPipeline exigirAberta(String rodada) {

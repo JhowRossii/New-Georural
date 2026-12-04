@@ -1,12 +1,15 @@
 import api from './api'
 
 // Endpoints dedicados da zona tratada (US09).
+// US#09. A API nova nao tem rota "zona tratada". O que existe:
+//   GET /api/v1/operacao/execucoes            -> as execucoes
+//   GET /api/v1/rodadas/{rodada}/tratamento   -> o resumo do tratamento
+// E a chave deixou de ser um id numerico: agora e a rodada, uma string
+// como georural-c1-a29.
 const ROTAS = {
-  lista: '/api/zona-tratada',
-  transformacoes: (id) => `/api/zona-tratada/execucoes/${id}/transformacoes`,
-  processamento: (id) => `/api/zona-tratada/execucoes/${id}/processamento`,
+  lista: '/api/v1/operacao/execucoes',
+  tratamento: (rodada) => `/api/v1/rodadas/${encodeURIComponent(rodada)}/tratamento`,
 }
-
 export function requisicaoZonaTratadaCancelada(erro) {
   return (
     erro?.code === 'ERR_CANCELED' || erro?.name === 'CanceledError' || erro?.name === 'AbortError'
@@ -134,45 +137,51 @@ function lista(dados) {
   return Array.isArray(resposta) ? resposta : resposta.content
 }
 
+function exigirRodada(valor) {
+  const rodada = String(valor ?? '').trim()
+  if (!rodada) throw new Error('Informe a rodada.')
+  return rodada
+}
+
 export const zonaTratadaService = {
-  // Lista as execuções que passaram pela zona tratada (uma linha por execução).
-  // Cada item já traz execucaoId, contagens (aprovados/tratada) e dados do conjunto.
+  // As execucoes que chegaram ao TRATAMENTO sao as que passaram pela
+  // zona tratada. O filtro de busca continua no front.
   listarConjuntos(filtros = {}, { signal } = {}) {
     return executar(async () => {
-      const itens = lista(await consultar(ROTAS.lista, { signal }))
+      const dados = await consultar(ROTAS.lista, { signal, params: { dias: 90, tamanho: 200 } })
 
-      const busca = String(filtros.busca ?? '')
-        .trim()
-        .toLocaleLowerCase('pt-BR')
+      const itens = (Array.isArray(dados?.itens) ? dados.itens : Array.isArray(dados) ? dados : []).map(
+        (item) => ({
+          ...item,
+          execucaoId: item.rodada,
+          conjuntoNome: item.conjuntoNome ?? item.conjunto ?? '',
+          situacao: item.situacao ?? item.ultimaSituacao ?? '',
+        }),
+      )
 
-      if (!busca) {
-        return itens
-      }
+      const busca = String(filtros.busca ?? '').trim().toLocaleLowerCase('pt-BR')
+      if (!busca) return itens
 
       return itens.filter((item) =>
-        [item.conjuntoNome, item.fonteNome, item.tipoNome, item.competencia, item.situacao].some(
-          (valor) =>
-            String(valor ?? '')
-              .toLocaleLowerCase('pt-BR')
-              .includes(busca),
+        [item.conjuntoNome, item.fonteNome, item.tipoNome, item.competencia, item.situacao, item.rodada].some(
+          (valor) => String(valor ?? '').toLocaleLowerCase('pt-BR').includes(busca),
         ),
       )
     })
   },
 
-  // Passos de tratamento de uma execução (lista pronta para o HistoricoTransformacoes).
-  consultarTransformacoes(execucaoId, { signal } = {}) {
+  // As duas consultas abaixo leem a MESMA rota: o resumo do tratamento
+  // de uma rodada traz camadas e transformacoes juntas.
+  consultarTransformacoes(rodada, { signal } = {}) {
     return executar(async () => {
-      const id = validarIdZonaTratada(execucaoId)
-      return lista(await consultar(ROTAS.transformacoes(id), { signal }))
+      const dados = validarObjeto(await consultar(ROTAS.tratamento(exigirRodada(rodada)), { signal }))
+      return dados.transformacoes ?? dados.camadas ?? []
     })
   },
 
-  // Informações do processamento de uma execução (objeto para o InformacoesProcessamento).
-  consultarProcessamento(execucaoId, { signal } = {}) {
-    return executar(async () => {
-      const id = validarIdZonaTratada(execucaoId)
-      return validarObjeto(await consultar(ROTAS.processamento(id), { signal }))
-    })
+  consultarProcessamento(rodada, { signal } = {}) {
+    return executar(async () =>
+      validarObjeto(await consultar(ROTAS.tratamento(exigirRodada(rodada)), { signal })),
+    )
   },
 }

@@ -1,6 +1,9 @@
 import api from './api'
 
-const BASE = '/api/monitoramento'
+// US#30 - o backend destas quatro rotas AINDA NAO EXISTE. O contrato
+// lido abaixo e a especificacao: /saude, /recursos, /desempenho e
+// /erros, com os campos que os adaptadores deste arquivo consomem.
+const BASE = '/api/v1/monitoramento'
 export const LIMITE_RESPOSTA_PADRAO = 3
 
 export function prepararResumoMonitoramento({ rotas = [], erros = [], recursos = [], limiteSegundos = LIMITE_RESPOSTA_PADRAO, busca = '' } = {}) {

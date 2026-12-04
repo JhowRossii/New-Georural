@@ -27,36 +27,86 @@ public class OrdemDasEtapas {
         this.etapas = etapas;
     }
 
+    static boolean validacaoApta(EtapaExecucao etapa) {
+        if (!etapa.getSituacao().deixaSeguir() || etapa.getResultado() == null) {
+            return false;
+        }
+        try {
+            var resultado = tools.jackson.databind.json.JsonMapper.builder().build()
+                    .readTree(etapa.getResultado());
+            return resultado.path("aptoParaTratamento").asBoolean(false)
+                    && resultado.path("versaoSelecao").asInt(0) == 2;
+        } catch (RuntimeException falha) {
+            return false;
+        }
+    }
+
+    private EtapaExecucao exigirConcluida(Long id, String rodada, Etapa nome) {
+        var tentativa = etapas.findFirstByExecucao_IdAndNomeOrderByTentativaDesc(id, nome)
+                .orElseThrow(() -> new RegraDeNegocioException("Etapa " + nome + " ausente na rodada " + rodada));
+        if (!tentativa.getSituacao().deixaSeguir()
+                || (nome == Etapa.VALIDACAO && !validacaoApta(tentativa))) {
+            throw new RegraDeNegocioException("Etapa " + nome + " sem aprovacao valida na rodada " + rodada);
+        }
+        return tentativa;
+    }
+
+    static Long versao(EtapaExecucao etapa) {
+        try {
+            var valor = tools.jackson.databind.json.JsonMapper.builder().build()
+                    .readTree(etapa.getResultado()).path("versaoId");
+            long id = valor.asLong(0);
+            return id > 0 ? id : null;
+        } catch (RuntimeException falha) { return null; }
+    }
+
+    static boolean qualidadeAprovada(EtapaExecucao etapa) {
+        try {
+            return etapa.getSituacao() == SituacaoEtapa.CONCLUIDA
+                    && tools.jackson.databind.json.JsonMapper.builder().build()
+                    .readTree(etapa.getResultado()).path("aprovada").asBoolean(false);
+        } catch (RuntimeException falha) { return false; }
+    }
+
     public void exigirPredecessora(Long execucaoId, String rodada, Etapa etapa) {
-        Etapa anterior = etapa.anterior();
-        if (anterior == null) {
-            return;
+        EtapaExecucao anterior = null;
+        for (Etapa nome : Etapa.values()) {
+            if (nome == etapa) break;
+            var atual = exigirConcluida(execucaoId, rodada, nome);
+            if (anterior != null && (anterior.getEncerradaEm() == null || atual.getIniciadaEm() == null
+                    || atual.getIniciadaEm().isBefore(anterior.getEncerradaEm()))) {
+                throw new RegraDeNegocioException("Etapa " + nome + " anterior a ultima conclusao de " + anterior.getNome() + ". Reexecute na ordem.");
+            }
+            if (nome == Etapa.QUALIDADE && (!qualidadeAprovada(atual) || versao(atual) == null
+                    || !versao(atual).equals(versao(anterior)))) {
+                throw new RegraDeNegocioException("Qualidade nao aprovada para a versao atual do calculo.");
+            }
+            anterior = atual;
         }
+    }
 
-        // A PUBLICACAO e a excecao deliberada: ela ja reconfere a
-        // qualidade por dentro, no PKG_CALCULO.publicar, e recusa se
-        // nao passar. Exigir a etapa QUALIDADE antes dela seria o mesmo
-        // portao duas vezes -- e o gestor que publica nao e quem roda o
-        // pipeline.
-        if (etapa == Etapa.PUBLICACAO) {
-            return;
-        }
+    public boolean concluidaValida(Long id, String rodada, Etapa nome) {
+        try {
+            exigirPredecessora(id, rodada, nome);
+            var atual = exigirConcluida(id, rodada, nome);
+            if (nome.anterior() != null) {
+                var anterior = exigirConcluida(id, rodada, nome.anterior());
+                if (anterior.getEncerradaEm() == null || atual.getIniciadaEm() == null
+                        || atual.getIniciadaEm().isBefore(anterior.getEncerradaEm())) return false;
+                if (nome == Etapa.QUALIDADE && (!qualidadeAprovada(atual)
+                        || versao(atual) == null || !versao(atual).equals(versao(anterior)))) return false;
+                if (nome == Etapa.PUBLICACAO && (versao(atual) == null
+                        || !versao(atual).equals(versao(anterior)))) return false;
+            }
+            return true;
+        } catch (RegraDeNegocioException recusa) { return false; }
+    }
 
-        Optional<EtapaExecucao> ultima =
-                etapas.findFirstByExecucao_IdAndNomeOrderByTentativaDesc(execucaoId, anterior);
-
-        if (ultima.isEmpty()) {
-            throw new RegraDeNegocioException("A etapa " + etapa + " nao pode rodar antes da "
-                    + anterior + ", que ainda nao rodou nesta rodada. Rode "
-                    + anterior + " primeiro, ou use POST /api/v1/rodadas/" + rodada
-                    + "/executar para encadear tudo na ordem.");
-        }
-
-        SituacaoEtapa situacao = ultima.get().getSituacao();
-        if (!situacao.deixaSeguir()) {
-            throw new RegraDeNegocioException("A etapa " + anterior + " desta rodada esta "
-                    + situacao + ", entao " + etapa + " nao pode comecar. "
-                    + "Reexecute a " + anterior + " ate ela concluir.");
+    public void exigirVersaoPublicavel(Long id, String rodada, Long versaoId) {
+        exigirPredecessora(id, rodada, Etapa.PUBLICACAO);
+        var qualidade = exigirConcluida(id, rodada, Etapa.QUALIDADE);
+        if (!versaoId.equals(versao(qualidade))) {
+            throw new RegraDeNegocioException("A versao solicitada nao corresponde a ultima qualidade aprovada.");
         }
     }
 }

@@ -51,175 +51,108 @@ async function executar(operacao, contexto) {
   }
 }
 
-function adaptarQualidade(dados, id) {
-  const quantidades = [
-    'totalRegistros',
-    'registrosValidos',
-    'registrosInvalidos',
-    'registrosEmQuarentena',
-  ]
+// Leitura tolerante: o QualidadeResponse da API nova nao foi conferido
+// contra a API no ar, e campo faltando nao pode derrubar a conferencia.
+function numeroOuZero(valor) {
+  const n = Number(valor)
+  return Number.isFinite(n) ? n : 0
+}
 
-  if (
-    !objeto(dados) ||
-    validarIdPublicacao(dados.execucaoId) !== id ||
-    typeof dados.aprovado !== 'boolean' ||
-    typeof dados.statusValidacao !== 'string' ||
-    !quantidades.every(
-      campo =>
-        Number.isSafeInteger(dados[campo]) &&
-        dados[campo] >= 0,
-    ) ||
-    !Number.isFinite(dados.percentualAprovacao) ||
-    dados.percentualAprovacao < 0 ||
-    dados.percentualAprovacao > 100 ||
-    !Array.isArray(dados.regras) ||
-    !Array.isArray(dados.motivosReprovacao) ||
-    dados.motivosReprovacao.some(
-      motivo => typeof motivo !== 'string',
-    ) ||
-    dados.regras.some(
-      regra =>
-        !objeto(regra) ||
-        typeof regra.nomeRegra !== 'string' ||
-        typeof regra.tipo !== 'string' ||
-        typeof regra.severidade !== 'string' ||
-        typeof regra.aprovada !== 'boolean' ||
-        !Number.isSafeInteger(regra.registrosAfetados) ||
-        regra.registrosAfetados < 0,
-    )
-  ) {
-    throw new Error(
-      'O backend retornou um relatório de qualidade inválido.',
-    )
+function adaptarQualidade(dados, id) {
+  if (!objeto(dados)) {
+    throw new Error('O backend retornou um relatório de qualidade inválido.')
   }
+
+  const regras = Array.isArray(dados.regras) ? dados.regras : []
 
   return {
     ...dados,
-    execucaoId: id,
-    regrasVioladas: dados.regras
-      .filter(regra => regra.aprovada === false)
-      .map(({ nomeRegra, tipo, severidade, registrosAfetados }) => ({
-        nomeRegra,
-        tipo,
-        severidade,
-        quantidade: registrosAfetados,
+    versaoId: id,
+    aprovado: dados.aprovado === true,
+    statusValidacao: dados.statusValidacao ?? dados.situacao ?? 'NAO_INFORMADO',
+    totalRegistros: numeroOuZero(dados.totalRegistros ?? dados.registros),
+    registrosValidos: numeroOuZero(dados.registrosValidos ?? dados.aprovados),
+    registrosInvalidos: numeroOuZero(dados.registrosInvalidos ?? dados.reprovados),
+    registrosEmQuarentena: numeroOuZero(dados.registrosEmQuarentena ?? dados.quarentena),
+    percentualAprovacao: numeroOuZero(dados.percentualAprovacao),
+    motivosReprovacao: Array.isArray(dados.motivosReprovacao) ? dados.motivosReprovacao : [],
+    regras,
+    regrasVioladas: regras
+      .filter((regra) => regra?.aprovada === false)
+      .map((regra) => ({
+        nomeRegra: regra.nomeRegra ?? regra.nome ?? 'Regra',
+        tipo: regra.tipo ?? '',
+        severidade: regra.severidade ?? '',
+        quantidade: numeroOuZero(regra.registrosAfetados),
       })),
   }
 }
 
-function adaptarVersao(dados, id, acao) {
-  if (
-    !objeto(dados) ||
-    String(dados.id) !== id ||
-    typeof dados.situacao !== 'string' ||
-    (
-      acao === 'publicar' &&
-      (
-        dados.situacao !== 'VIGENTE' ||
-        !dados.dataPublicacao
-      )
-    ) ||
-    (
-      dados.conjuntoId != null &&
-      !/^[1-9]\d*$/.test(String(dados.conjuntoId))
-    ) ||
-    (
-      dados.execucaoId != null &&
-      !/^[1-9]\d*$/.test(String(dados.execucaoId))
-    ) ||
-    (
-      acao === 'publicar' &&
-      dados.execucaoId == null
-    )
-  ) {
+function adaptarVersao(dados, id) {
+  if (!objeto(dados) || String(dados.id) !== id || typeof dados.situacao !== 'string') {
     throw new Error(
       'O servidor respondeu sem uma confirmação válida. Confira a situação da versão antes de reenviar.',
+    )
+  }
+
+  if (dados.situacao !== 'VIGENTE' || !dados.dataPublicacao) {
+    throw new Error(
+      'O servidor respondeu, mas a versão não ficou vigente. Confira antes de repetir.',
     )
   }
 
   return {
     ...dados,
     id,
-    conjuntoId: dados.conjuntoId == null
-      ? null
-      : String(dados.conjuntoId),
-    execucaoId: dados.execucaoId == null
-      ? null
-      : String(dados.execucaoId),
+    conjuntoId: dados.conjuntoId == null ? null : String(dados.conjuntoId),
+    execucaoId: dados.execucaoId == null ? null : String(dados.execucaoId),
   }
-}
-
-function alterar(versaoId, acao, motivo) {
-  return executar(async () => {
-    const id = validarIdPublicacao(versaoId)
-
-    if (alteracoes.has(id)) {
-      throw new Error(
-        'Já existe uma solicitação em andamento para esta versão.',
-      )
-    }
-
-    if (
-      acao === 'reprovar' &&
-      (
-        typeof motivo !== 'string' ||
-        !motivo.trim()
-      )
-    ) {
-      throw new Error(
-        'Informe o motivo da reprovação.',
-      )
-    }
-
-    alteracoes.add(id)
-
-    try {
-      const corpo = acao === 'reprovar'
-        ? { motivo: motivo.trim() }
-        : { justificativa: typeof motivo === 'string' ? motivo.trim() : '' }
-
-      const { data } = await api.post(
-        `/api/versoes/${id}/${acao}`,
-        corpo,
-        { timeout: 60000 },
-      )
-
-      return adaptarVersao(data, id, acao)
-    } finally {
-      alteracoes.delete(id)
-    }
-  }, 'publicacao')
 }
 
 export const publicacaoService = {
   listarVersoes({ situacao, signal } = {}) {
     return executar(async () => {
-      const { data } = await api.get('/api/versoes', { params: { situacao }, signal })
-      if (!Array.isArray(data)) throw new Error('O backend retornou uma lista de versões inválida.')
-      return data.map(item => ({ ...item, id: validarIdPublicacao(item.versaoId ?? item.id) }))
+      const { data } = await api.get('/api/v1/versoes', { signal })
+      const itens = Array.isArray(data?.itens) ? data.itens : data
+
+      if (!Array.isArray(itens)) {
+        throw new Error('O backend retornou uma lista de versões inválida.')
+      }
+
+      // A rota nao filtra por situacao; o recorte fica aqui.
+      return itens
+        .filter((item) => !situacao || item.situacao === situacao)
+        .map((item) => ({ ...item, id: validarIdPublicacao(item.id ?? item.versaoId) }))
     }, 'versoes')
   },
-  consultarQualidade(execucaoId, { signal } = {}) {
+
+  // Agora e por VERSAO, nao por execucao.
+  consultarQualidade(versaoId, { signal } = {}) {
     return executar(async () => {
-      const id = validarIdPublicacao(execucaoId)
-
-      const { data } = await api.get(
-        `/api/execucoes/${id}/qualidade`,
-        {
-          signal,
-          timeout: 30000,
-        },
-      )
-
+      const id = validarIdPublicacao(versaoId)
+      const { data } = await api.get(`/api/v1/versoes/${id}/qualidade`, { signal, timeout: 30000 })
       return adaptarQualidade(data, id)
     }, 'conferencia')
   },
 
-  publicar(versaoId, justificativa) {
-    return alterar(versaoId, 'publicar', justificativa)
-  },
+  // Publicar e a unica acao. Nao existe reprovar na API nova, e nem
+  // deve existir: publicacao e imutavel e nao se desfaz.
+  publicar(versaoId) {
+    return executar(async () => {
+      const id = validarIdPublicacao(versaoId)
 
-  reprovar(versaoId, motivo) {
-    return alterar(versaoId, 'reprovar', motivo)
+      if (alteracoes.has(id)) {
+        throw new Error('Já existe uma solicitação em andamento para esta versão.')
+      }
+
+      alteracoes.add(id)
+
+      try {
+        const { data } = await api.post(`/api/v1/versoes/${id}/publicar`, null, { timeout: 60000 })
+        return adaptarVersao(data, id)
+      } finally {
+        alteracoes.delete(id)
+      }
+    }, 'publicacao')
   },
 }

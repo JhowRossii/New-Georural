@@ -28,6 +28,17 @@ public class Validacao {
                             boolean completo, String ressalva) {
     }
 
+    public static boolean apto(Resultado resultado, List<Amostra> amostras,
+                               EsquemaDoTipo esquema, String ressalva) {
+        var nomes = new java.util.HashSet<String>();
+        return resultado.aprovados() > 0 && resultado.completo() && ressalva == null
+                && resultado.reprovacoes().stream().allMatch(r -> r.linha() != null)
+                && amostras.stream().filter(a -> esquema.camada(a.camada()).isPresent())
+                    .allMatch(a -> a.completa() && a.ressalva() == null
+                        && a.registros().size() == a.totalDeRegistros()
+                        && nomes.add(a.camada().toUpperCase(java.util.Locale.ROOT)));
+    }
+
     public Resultado conferir(List<Amostra> amostras, EsquemaDoTipo esquema) {
         var reprovacoes = new ArrayList<Reprovacao>();
         int aprovados = 0;
@@ -72,9 +83,17 @@ public class Validacao {
             return 0;
         }
 
+        int antesDaCamada = reprovacoes.size();
+        if (!amostra.completa() || amostra.ressalva() != null || amostra.registros().isEmpty()) {
+            reprovacoes.add(Reprovacao.daCamada(amostra.camada(),
+                    RegraDeValidacao.NAO_FOI_POSSIVEL_LER,
+                    amostra.ressalva() != null ? amostra.ressalva() : "Camada incompleta ou sem registros."));
+            return 0;
+        }
         conferirSrs(amostra, esquema, reprovacoes);
         conferirGeometria(amostra, esperada, reprovacoes);
         conferirCampos(amostra, esperada, reprovacoes);
+        if (reprovacoes.size() != antesDaCamada) return 0;
 
         int aprovados = 0;
         int linha = 0;
@@ -232,7 +251,8 @@ public class Validacao {
             return;
         }
 
-        var leitura = Numeros.ler(valor, campo.formato());
+        var leitura = amostra.numeroNativo(campo.nome(), linha)
+                ? Numeros.lerNativo(valor) : Numeros.ler(valor, campo.formato());
 
         if (leitura.valor() == null) {
             reprovacoes.add(new Reprovacao(amostra.camada(), linha,

@@ -244,11 +244,11 @@ export const conjuntoService = {
   async listar({ signal } = {}) {
     const { data } = await api.get('/api/v1/conjuntos', { signal })
 
-    if (!Array.isArray(data)) {
+    if (!Array.isArray(data?.itens)) {
       throw new Error('A API retornou uma lista de conjuntos inválida.')
     }
 
-    return data.map(adaptarConjunto)
+    return data.itens.map(adaptarConjunto)
   },
 
   async salvar(dados, fontes = [], tipos = [], conjuntos = []) {

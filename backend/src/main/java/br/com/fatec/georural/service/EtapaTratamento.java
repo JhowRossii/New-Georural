@@ -35,6 +35,8 @@ public class EtapaTratamento {
     private final Rodadas rodadas;
     private final LeitorDeEsquema leitorDeEsquema;
     private final ColetorDeFeicoes coletor;
+    private final br.com.fatec.georural.service.leitura.ColetorDeAmostras amostras;
+    private final Validacao validacao;
     private final ArmazenamentoDeObjetos armazenamento;
     private final Geometrias geometrias;
     private final RegistroDoTratamento registro;
@@ -43,12 +45,15 @@ public class EtapaTratamento {
 
     public EtapaTratamento(Rodadas rodadas, LeitorDeEsquema leitorDeEsquema,
                            ColetorDeFeicoes coletor,
+                           br.com.fatec.georural.service.leitura.ColetorDeAmostras amostras, Validacao validacao,
                            ArmazenamentoDeObjetos armazenamento, Geometrias geometrias,
                            RegistroDoTratamento registro, ObjectMapper json,
                            @Value("${georural.tratamento.limite:PR}") String limitePadrao) {
         this.rodadas = rodadas;
         this.leitorDeEsquema = leitorDeEsquema;
         this.coletor = coletor;
+        this.amostras = amostras;
+        this.validacao = validacao;
         this.armazenamento = armazenamento;
         this.geometrias = geometrias;
         this.registro = registro;
@@ -63,12 +68,6 @@ public class EtapaTratamento {
         // Reexecutar limpa o que a tentativa anterior gravou. Sem isso a
         // zona tratada dobraria a cada reexecucao -- e a US#09 promete
         // "um dado unico", nao um dado duplicado a cada tentativa.
-        int apagadas = geometrias.apagarDaExecucao(dados.execucaoId());
-        if (apagadas > 0) {
-            log.info("Tratamento da rodada {} refeito: {} feicoes antigas descartadas.",
-                    rodada, apagadas);
-        }
-
         EsquemaDoTipo esquema = leitorDeEsquema
                 .ler(dados.tipoCodigo(), dados.tipoEsquema()).orElse(null);
 
@@ -84,6 +83,41 @@ public class EtapaTratamento {
             return rodadas.estado(rodada);
         }
 
+        // Reconfere a mesma fonte bruta e cruza camada, linha e atributos antes de gravar.
+        try (InputStream conteudo = armazenamento.abrir(Zona.BRUTA, dados.chaveObjeto())) {
+            var leitura = amostras.coletar(conteudo, dados.nomeOriginal(), TETO_DE_FEICOES);
+            var resultado = validacao.conferir(leitura.amostras(), esquema);
+            if (!Validacao.apto(resultado, leitura.amostras(), esquema, leitura.ressalva()))
+                throw new IllegalStateException("Validacao nao permite tratamento seletivo.");
+            record Chave(String camada, int linha) {}
+            var rejeitadas = new java.util.HashSet<Chave>();
+            resultado.reprovacoes().forEach(r -> rejeitadas.add(new Chave(r.camada(), r.linha())));
+            var aprovadas = new java.util.HashMap<Chave, Map<String, String>>();
+            for (var amostra : leitura.amostras()) {
+                if (esquema.camada(amostra.camada()).isEmpty()) continue;
+                for (int i = 0; i < amostra.registros().size(); i++) {
+                    var chave = new Chave(amostra.camada(), i + 1);
+                    if (!rejeitadas.contains(chave)) aprovadas.put(chave, amostra.registros().get(i));
+                }
+            }
+            var selecionadas = new ArrayList<ColetorDeFeicoes.Feicao>();
+            for (var feicao : coleta.feicoes()) {
+                var chave = new Chave(feicao.camada(), feicao.linha());
+                if (rejeitadas.contains(chave)) continue;
+                var atributos = aprovadas.remove(chave);
+                if (atributos == null || !atributos.equals(feicao.atributos()))
+                    throw new IllegalStateException("Feicao sem correspondencia exata na validacao: " + chave);
+                selecionadas.add(feicao);
+            }
+            if (!aprovadas.isEmpty() || selecionadas.size() != resultado.aprovados())
+                throw new IllegalStateException("Nem todas as feicoes aprovadas foram encontradas.");
+            coleta = new ColetorDeFeicoes.Coleta(selecionadas, coleta.camadas(), true, null);
+        } catch (Exception falha) {
+            rodadas.concluir(etapa.getId(), SituacaoEtapa.FALHOU,
+                    "Selecao segura bloqueada: " + falha.getMessage(), Map.of("tratado", false));
+            return rodadas.estado(rodada);
+        }
+
         if (coleta.feicoes().isEmpty()) {
             rodadas.concluir(etapa.getId(), SituacaoEtapa.FALHOU,
                     "Nenhuma feicao com geometria saiu deste arquivo."
@@ -92,6 +126,12 @@ public class EtapaTratamento {
                         : " " + coleta.ressalva()),
                     Map.of("tratado", false));
             return rodadas.estado(rodada);
+        }
+
+        int apagadas = geometrias.apagarDaExecucao(dados.execucaoId());
+        if (apagadas > 0) {
+            log.info("Tratamento da rodada {} refeito: {} feicoes antigas descartadas.",
+                    rodada, apagadas);
         }
 
         geometrias.registrar(dados.execucaoId(), "LEITURA", null,
@@ -138,6 +178,7 @@ public class EtapaTratamento {
         boolean limpo = desfechos.getOrDefault(Desfecho.GEOMETRIA_INVALIDA, 0) == 0
                 && desfechos.getOrDefault(Desfecho.SEM_GEOMETRIA, 0) == 0
                 && desfechos.getOrDefault(Desfecho.FORA_DO_LIMITE, 0) == 0
+                && desfechos.getOrDefault(Desfecho.ERRO, 0) == 0
                 && coleta.completa();
 
         rodadas.concluir(etapa.getId(),

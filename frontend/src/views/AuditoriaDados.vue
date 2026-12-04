@@ -1,6 +1,6 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 
 import BarraNavegacao from '../components/BarraNavegacao.vue'
 import ToastMensagem from '../components/ToastMensagem.vue'
@@ -13,6 +13,23 @@ import {
 defineOptions({ name: 'AuditoriaDadosPagina' })
 
 const router = useRouter()
+const route = useRoute()
+const arquivoAlvo = ref(null)
+const rodadaAlvo = ref(null)
+const erroAlvo = ref('')
+const modoArquivo = /^[1-9]\d*$/.test(String(route.query.arquivoId ?? ''))
+async function carregarArquivoAlvo() {
+  erroAlvo.value = ''
+  try {
+    const [arquivo, rodada] = await Promise.all([
+      auditoriaService.consultarArquivo(route.query.arquivoId),
+      auditoriaService.consultarExecucao(route.query.rodada),
+    ])
+    if (String(rodada.arquivoId) !== String(arquivo.id)) throw new Error('A rodada não pertence ao arquivo selecionado.')
+    arquivoAlvo.value = arquivo
+    rodadaAlvo.value = rodada
+  } catch (e) { erroAlvo.value = e.message }
+}
 
 const busca = ref('')
 const filtro = ref('TODOS')
@@ -37,28 +54,24 @@ let debounce = null
 const ELOS = {
   regra: {
     titulo: 'Regra de cálculo aplicada',
-    us: 'US14',
     rotulo: 'Regras e Métodos',
     rota: '/regras',
     glyph: 'ƒ',
   },
   execucao: {
     titulo: 'Execução do pipeline',
-    us: 'US33',
     rotulo: 'Trajetória no datalake',
     rota: '/rastreabilidade',
     glyph: '#',
   },
   transformacoes: {
     titulo: 'Transformações aplicadas',
-    us: 'US09',
     rotulo: 'Zona tratada',
     rota: '/zona-tratada',
     glyph: '⇄',
   },
   origem: {
     titulo: 'Arquivos de origem',
-    us: 'US07',
     rotulo: 'Arquivos recebidos',
     rota: '/arquivos-recebidos',
     glyph: '↧',
@@ -283,7 +296,8 @@ function aoTeclar(evento) {
 }
 
 onMounted(() => {
-  carregarLista()
+  if (modoArquivo) carregarArquivoAlvo()
+  else carregarLista()
   window.addEventListener('keydown', aoTeclar)
 })
 onBeforeUnmount(() => {
@@ -304,6 +318,32 @@ onBeforeUnmount(() => {
         <h1>Linhagem e auditoria</h1>
       </header>
 
+      <section v-if="modoArquivo" class="aud-detail">
+        <div class="aud-dhead">
+          <h2>{{ arquivoAlvo?.nomeOriginal || 'Arquivo selecionado' }}</h2>
+          <p>{{ arquivoAlvo?.conjuntoNome }} · {{ arquivoAlvo?.competencia }}</p>
+          <p v-if="erroAlvo" role="alert">{{ erroAlvo }}</p>
+          <p v-else-if="!arquivoAlvo">Consultando arquivo e rodada...</p>
+          <template v-else>
+            <p>Rodada: {{ rodadaAlvo.rodada }} · Zona: {{ arquivoAlvo.zonaAtual || '—' }}</p>
+            <p>Hash: {{ arquivoAlvo.hash }}</p>
+            <h3>Histórico das etapas</h3>
+            <div v-for="et in rodadaAlvo.etapas" :key="et.nome + ':' + et.tentativa" class="aud-ncard">
+              <strong>{{ et.nome }} · {{ et.situacao }} · tentativa {{ et.tentativa }}</strong>
+              <p>{{ et.mensagem }}</p>
+              <small>{{ fmtData(et.iniciadaEm) }} — {{ fmtData(et.encerradaEm) }}</small>
+            </div>
+            <h3>Trajetória no Data Lake</h3>
+            <div v-for="(evento, i) in arquivoAlvo.trajetoria" :key="i" class="aud-ncard">
+              <strong>{{ evento.zona }}</strong> · {{ fmtData(evento.ocorridoEm) }}
+              <p>{{ evento.detalhe }} · {{ evento.responsavel }}</p>
+            </div>
+            <RouterLink :to="{ name: 'DetalheArquivoRecebido', params: { id: arquivoAlvo.id } }" class="aud-botao">Ver arquivo recebido</RouterLink>
+          </template>
+          <a href="/auditoria" class="aud-botao">Ver resultados publicados</a>
+        </div>
+      </section>
+      <template v-else>
       <section class="aud-card aud-filtros" :aria-busy="carregando">
         <div class="aud-campo aud-campo--busca">
           <label for="aud-busca">Buscar resultado</label>
@@ -426,6 +466,7 @@ onBeforeUnmount(() => {
           </template>
         </div>
       </div>
+      </template>
     </main>
 
     <div v-if="modalTipo && trilha" class="aud-modal-backdrop" @click.self="fecharModal">

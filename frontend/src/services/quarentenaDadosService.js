@@ -42,7 +42,7 @@ export function identificadorOriginal(registro) {
   ]
 
   for (const campo of campos) {
-    const valor = obterCampoOriginal(registro.dadoOriginal, campo)
+    const valor = obterCampoOriginal(registro.registro, campo)
 
     if (
       (typeof valor === 'string' && valor.trim()) ||
@@ -52,5 +52,5 @@ export function identificadorOriginal(registro) {
     }
   }
 
-  return `Registro ${registro.quarentenaId}`
+  return `Registro ${registro.id}`
 }

@@ -282,7 +282,7 @@ function caminho(sigla) {
     throw new Error('Selecione um indicador.')
   }
 
-  return `/api/indicadores/${encodeURIComponent(sigla)}`
+  return `/api/v1/regras/${encodeURIComponent(sigla)}`
 }
 
 export function montarPayload(dados, indicador) {
@@ -336,46 +336,65 @@ export function montarPayload(dados, indicador) {
 }
 
 export const regraService = {
+  // US#14. Uma chamada so: GET /api/v1/regras devolve o historico de
+  // todos os indicadores. Antes eram 1 + 3N requisicoes.
   async listarIndicadores() {
-    const { data } = await api.get('/api/indicadores')
+    const { data } = await api.get('/api/v1/regras')
+    const itens = Array.isArray(data?.itens) ? data.itens : data
 
-    if (!Array.isArray(data)) {
-      throw new Error('Lista de indicadores inválida.')
+    if (!Array.isArray(itens)) {
+      throw new Error('Lista de regras inválida.')
     }
 
-    return Promise.all(
-      data.map((indicador) =>
-        this.obterIndicador(indicador.sigla),
-      ),
-    )
+    const porIndicador = new Map()
+
+    for (const regra of itens) {
+      const sigla = String(regra?.indicador ?? regra?.sigla ?? '').toUpperCase()
+      if (!sigla) continue
+      if (!porIndicador.has(sigla)) porIndicador.set(sigla, [])
+      porIndicador.get(sigla).push(regra)
+    }
+
+    return [...porIndicador.entries()].map(([sigla, regras]) => {
+      const historico = regras.map(normalizarRegra)
+
+      return normalizarIndicador(
+        { sigla, nome: regras[0]?.indicadorNome ?? sigla, id: regras[0]?.indicadorId ?? sigla },
+        historico.find((r) => r.vigente) ?? null,
+        historico,
+      )
+    })
   },
 
   async obterIndicador(sigla) {
     const base = caminho(sigla)
 
-    const [indicador, historico, vigente] = await Promise.all([
+    const [historico, vigente] = await Promise.all([
       api.get(base),
-      api.get(`${base}/regras/historico`),
-      api.get(`${base}/regras`).catch((erro) => {
-        if (erro.response?.status === 404) {
-          return { data: null }
-        }
-
+      api.get(`${base}/vigente`).catch((erro) => {
+        if (erro.response?.status === 404) return { data: null }
         throw erro
       }),
     ])
 
-    if (!Array.isArray(historico.data)) {
+    const lista = Array.isArray(historico.data?.itens) ? historico.data.itens : historico.data
+
+    if (!Array.isArray(lista)) {
       throw new Error('Histórico inválido.')
     }
 
+    const chave = String(sigla).toUpperCase()
+
     return normalizarIndicador(
-      indicador.data,
+      { sigla: chave, nome: lista[0]?.indicadorNome ?? chave, id: lista[0]?.indicadorId ?? chave },
       vigente.data ? normalizarRegra(vigente.data) : null,
-      historico.data.map(normalizarRegra),
+      lista.map(normalizarRegra),
     )
   },
 
+  // POST /api/v1/regras cria a versao. Promover (torná-la vigente) e
+  // uma segunda acao, POST /api/v1/regras/{id}/promover, e nao entra
+  // aqui de proposito: quem decide tornar vigente e o gestor, na tela.
   async criarVersao(dados) {
     const atual = await this.obterIndicador(dados.indicadorId)
     const payload = montarPayload(dados, atual)
@@ -383,10 +402,10 @@ export const regraService = {
     let resposta
 
     try {
-      resposta = await api.post(
-        `${caminho(dados.indicadorId)}/regras`,
-        payload,
-      )
+      resposta = await api.post('/api/v1/regras', {
+        ...payload,
+        indicador: dados.indicadorId,
+      })
     } catch (erro) {
       if (!erro.response) {
         throw new Error(
@@ -407,14 +426,8 @@ export const regraService = {
         formula: nova.formula,
         parametros: nova.parametros,
         possuiParametros: Boolean(nova.parametros.length),
-        versaoVigente: nova.versao,
-        versoes: [
-          nova,
-          ...atual.versoes.map((versao) => ({
-            ...versao,
-            vigente: false,
-          })),
-        ],
+        versaoVigente: nova.vigente ? nova.versao : atual.versaoVigente,
+        versoes: [nova, ...atual.versoes.map((versao) => ({ ...versao, vigente: false }))],
       }
     } catch {
       throw new Error(
@@ -423,8 +436,12 @@ export const regraService = {
       )
     }
   },
-}
 
+  async promover(regraId) {
+    const { data } = await api.post(`/api/v1/regras/${encodeURIComponent(regraId)}/promover`)
+    return normalizarRegra(data)
+  },
+}
 function mapaParametros(versao) {
   const lista = Array.isArray(versao?.parametros)
     ? versao.parametros

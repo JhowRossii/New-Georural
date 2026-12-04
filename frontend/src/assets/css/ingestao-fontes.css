@@ -110,3 +110,12 @@
   outline: 2px solid var(--cor-roxo, #8520bd);
   outline-offset: 3px;
 }
+
+.ingestao-metodos {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:24px}
+.ingestao-metodo {display:flex;flex-direction:column;gap:7px;padding:18px;border:1px solid var(--cor-borda);border-radius:10px;background:var(--cor-painel);color:var(--cor-texto);text-decoration:none;min-width:0}
+.ingestao-metodo span {font-size:12px;color:var(--cor-texto-secundario)}
+.ingestao-metodo--ativo,.ingestao-metodo:hover {border-color:var(--cor-roxo);background:var(--cor-menu-fundo)}
+.ingestao-metodo--ativo strong {color:var(--cor-roxo)}
+.ingestao-alerta {padding:12px;border:1px solid var(--cor-erro-borda);background:var(--cor-erro-fundo);color:var(--cor-erro);border-radius:8px}
+.ingestao-arquivos-resultado {margin-top:24px}.ingestao-arquivos-resultado ul {list-style:none;padding:0}.ingestao-arquivos-resultado li {display:flex;justify-content:space-between;gap:16px;padding:14px 0;border-top:1px solid var(--cor-borda);overflow-wrap:anywhere}.ingestao-arquivos-resultado li a {display:block;color:var(--cor-roxo);font-size:12px;margin-top:6px}.ingestao-status-aceito {color:var(--cor-sucesso)}.ingestao-status-recusado {color:var(--cor-texto-secundario)}
+@media(max-width:800px){.ingestao-metodos{grid-template-columns:1fr}}

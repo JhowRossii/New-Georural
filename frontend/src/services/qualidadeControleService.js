@@ -2,13 +2,20 @@ import { computed, ref } from 'vue'
 import {
   publicacaoService,
   requisicaoPublicacaoCancelada,
-  validarIdPublicacao,
 } from './publicacaoService'
-import { prepararSolicitacaoPublicacao } from './fluxoPublicacaoService'
 import { criarFeedbackPublicacao } from './publicacaoErroService'
 import qualidadeIndicadoresService, {
   requisicaoIndicadoresCancelada,
 } from './qualidadeIndicadoresService'
+
+// US#15. Duas correcoes em relacao a versao anterior:
+//
+// 1. "Devolver para correcao" saiu. Nao existe rota de reprovacao na
+//    API nova e nao deve existir: publicacao e imutavel, e devolver
+//    sugeria um caminho de volta que o sistema nao tem.
+// 2. Versao em RASCUNHO nao e mais rotulada "Aprovada". Ela esta
+//    esperando decisao -- dizer que ja foi aprovada e o contrario do
+//    que a tela existe para fazer.
 
 export function formatarNumero(valor) {
   return Number(valor ?? 0).toLocaleString('pt-BR')
@@ -19,67 +26,57 @@ export function formatarData(valor) {
   const data = new Date(valor)
   if (Number.isNaN(data.getTime())) return String(valor)
 
-  return data.toLocaleString('pt-BR', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-  })
+  return data.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 }
 
 function normalizarVersaoFila(v) {
   const rejeitadas = Number(v.registrosEmQuarentena ?? v.rejeitadas ?? 0)
-  const aprovadas = Number(v.registrosAprovados ?? v.aprovadas ?? 0)
+  const aprovadas = Number(v.registrosAprovados ?? v.aprovadas ?? v.registros ?? 0)
   const automatica = Boolean(v.automatica ?? v.dagRunId)
 
   return {
     ...v,
     id: String(v.id),
     numero: v.numero ?? v.id,
-    conjunto: v.conjunto ?? v.nomeConjunto ?? 'Conjunto principal',
+    conjunto: v.conjunto ?? v.nomeConjunto ?? v.indicador ?? 'Conjunto principal',
     automatica,
     arquivo: v.arquivo ?? v.nomeArquivo ?? '—',
-    geradaEm: v.geradaEm ?? v.criadoEm ?? null,
+    geradaEm: v.geradaEm ?? v.criadoEm ?? v.dataCriacao ?? null,
     quem: v.quem ?? v.autor ?? (automatica ? 'Airflow' : 'Operador'),
     aprovadas,
     rejeitadas,
-    conclusao: v.conclusao ?? {
-      classe: rejeitadas > 0 ? 'aviso' : 'sucesso',
-      texto: rejeitadas > 0 ? 'Com ressalvas' : 'Aprovada',
+    conclusao: {
+      classe: rejeitadas > 0 ? 'aviso' : 'neutro',
+      texto: rejeitadas > 0 ? 'Aguardando decisão · com ressalvas' : 'Aguardando decisão',
     },
   }
 }
 
 export function criarControleQualidade() {
-  const execucaoId = ref('')
   const versaoId = ref('')
-  const motivoReprovacao = ref('')
-  const justificativa = ref('')
+  const ciente = ref(false)
 
   const resultado = ref(null)
   const versao = ref(null)
   const detalhe = ref(null)
 
-  const carregando = ref(false)
-  const carregandoDetalhe = ref(false)
   const publicando = ref(false)
-  const reprovando = ref(false)
-  const falhouConferencia = ref(false)
+  const carregandoDetalhe = ref(false)
+  const carregandoVersoes = ref(false)
 
   const erroFila = ref('')
   const erroDetalhe = ref('')
 
   const versoesPublicadas = ref([])
   const versoes = ref([])
-  const carregandoVersoes = ref(false)
 
   const feedback = criarFeedbackPublicacao()
 
-  let consulta = null
   let consultaDetalhe = null
   let consultaVersoes = new AbortController()
   let destruido = false
 
-  const ocupado = computed(() => carregando.value || publicando.value || reprovando.value)
-  const enviando = computed(() => publicando.value || reprovando.value)
+  const enviando = computed(() => publicando.value)
 
   const fila = computed(() =>
     versoes.value
@@ -92,76 +89,19 @@ export function criarControleQualidade() {
     return fila.value.find((item) => item.id === id) ?? null
   })
 
-  const versaoConfirmada = computed(() =>
-    versao.value?.id === versaoId.value.trim() ? versao.value : null,
-  )
-
-  function selecionarExecucao(valor) {
-    if (enviando.value) return
-    consulta?.abort()
-    consulta = null
-
-    carregando.value = false
-    execucaoId.value = String(valor ?? '')
-    resultado.value = null
-    falhouConferencia.value = false
-    feedback.registrarErro('conferencia', null)
-  }
-
-  function selecionarVersao(valor) {
-    if (enviando.value) return
-    versaoId.value = String(valor ?? '')
-    versao.value = null
-    motivoReprovacao.value = ''
-    justificativa.value = ''
-    feedback.registrarErro('publicacao', null)
-  }
-
-  async function consultar() {
-    if (destruido || enviando.value || !execucaoId.value) return
-
-    consulta?.abort()
-    const atual = new AbortController()
-    consulta = atual
-
-    carregando.value = true
-    resultado.value = null
-    falhouConferencia.value = false
-    feedback.registrarErro('conferencia', null)
-
-    try {
-      const dados = await publicacaoService.consultarQualidade(execucaoId.value, {
-        signal: atual.signal,
-      })
-      if (destruido || atual.signal.aborted || consulta !== atual) return
-      resultado.value = dados
-    } catch (erro) {
-      if (
-        destruido ||
-        atual.signal.aborted ||
-        consulta !== atual ||
-        requisicaoPublicacaoCancelada(erro)
-      ) {
-        return
-      }
-      resultado.value = null
-      falhouConferencia.value = true
-      feedback.registrarErro('conferencia', erro)
-    } finally {
-      if (!destruido && consulta === atual) {
-        carregando.value = false
-        consulta = null
-      }
-    }
-  }
-
   async function escolherVersao(id) {
     consultaDetalhe?.abort()
-    selecionarVersao(id)
+
+    versaoId.value = String(id ?? '')
+    versao.value = null
     detalhe.value = null
+    resultado.value = null
+    ciente.value = false
     erroDetalhe.value = ''
+    feedback.registrarErro('publicacao', null)
 
     const item = fila.value.find((v) => v.id === String(id))
+
     if (!item) {
       carregandoDetalhe.value = false
       return
@@ -172,15 +112,17 @@ export function criarControleQualidade() {
     carregandoDetalhe.value = true
 
     try {
-      const [detalheIndicadores] = await Promise.all([
+      // As duas leituras sao da mesma versao: a conferencia completa e
+      // o relatorio de qualidade. Uma falhando nao derruba a outra.
+      const [detalheVersao, qualidade] = await Promise.all([
         qualidadeIndicadoresService.carregarDetalhe(item, { signal: atual.signal }),
-        item.execucaoId
-          ? (selecionarExecucao(item.execucaoId), consultar())
-          : Promise.resolve(),
+        publicacaoService.consultarQualidade(item.id, { signal: atual.signal }).catch(() => null),
       ])
 
       if (destruido || atual.signal.aborted || consultaDetalhe !== atual) return
-      detalhe.value = detalheIndicadores
+
+      detalhe.value = detalheVersao
+      resultado.value = qualidade
     } catch (erro) {
       if (
         destruido ||
@@ -190,6 +132,7 @@ export function criarControleQualidade() {
       ) {
         return
       }
+
       erroDetalhe.value = erro.message || 'Erro ao carregar os detalhes da versão.'
     } finally {
       if (!destruido && consultaDetalhe === atual) {
@@ -201,6 +144,7 @@ export function criarControleQualidade() {
 
   async function carregarVersoes() {
     if (destruido) return
+
     consultaVersoes.abort()
     consultaVersoes = new AbortController()
 
@@ -209,9 +153,7 @@ export function criarControleQualidade() {
     feedback.registrarErro('versoes', null)
 
     try {
-      const dados = await publicacaoService.listarVersoes({
-        signal: consultaVersoes.signal,
-      })
+      const dados = await publicacaoService.listarVersoes({ signal: consultaVersoes.signal })
       if (destruido) return
 
       versoes.value = dados
@@ -233,8 +175,7 @@ export function criarControleQualidade() {
     if (erroFila.value) return
 
     const existe = fila.value.some((v) => v.id === versaoId.value)
-    const proximaId =
-      manterEscolhida && existe ? versaoId.value : (fila.value[0]?.id ?? null)
+    const proximaId = manterEscolhida && existe ? versaoId.value : (fila.value[0]?.id ?? null)
 
     if (proximaId !== versaoId.value || !detalhe.value) {
       await escolherVersao(proximaId)
@@ -242,46 +183,35 @@ export function criarControleQualidade() {
   }
 
   async function publicar() {
-    if (destruido || ocupado.value || !versaoSelecionada.value) return
+    if (destruido || publicando.value || !versaoSelecionada.value) return
 
     feedback.registrarErro('publicacao', null)
 
     try {
       const alvo = versaoSelecionada.value
-      const textoJustificativa = justificativa.value.trim()
 
       if (detalhe.value?.regrasQueFalharam?.some((r) => r.severidade === 'BLOQUEIA')) {
         throw new Error('Não é possível publicar uma versão com regras bloqueantes violadas.')
       }
 
-      const qtdQuarentena =
-        resultado.value?.registrosEmQuarentena ?? alvo.rejeitadas ?? 0
+      const qtdQuarentena = resultado.value?.registrosEmQuarentena ?? alvo.rejeitadas ?? 0
 
-      if (qtdQuarentena > 0 && !textoJustificativa) {
-        throw new Error('Informe a justificativa para publicar com registros em quarentena.')
+      if (qtdQuarentena > 0 && !ciente.value) {
+        throw new Error('Confirme que está ciente das feições em quarentena antes de publicar.')
       }
-
-      const dados = prepararSolicitacaoPublicacao({
-        resultado: resultado.value ?? { execucaoId: alvo.execucaoId },
-        versao: alvo,
-      })
 
       publicando.value = true
 
-      const publicada = await publicacaoService.publicar(
-        dados.versaoId,
-        textoJustificativa,
-      )
-
+      const publicada = await publicacaoService.publicar(alvo.id)
       if (destruido) return
 
       versao.value = publicada
-      justificativa.value = ''
+      ciente.value = false
 
       feedback.notificar(
         'sucesso',
         'Publicação confirmada',
-        `A versão #${publicada.numero} foi publicada com sucesso.`,
+        `A versão #${alvo.numero} passou a ser a vigente.`,
       )
 
       await carregarFila(false)
@@ -295,50 +225,9 @@ export function criarControleQualidade() {
     }
   }
 
-  async function devolver() {
-    if (destruido || ocupado.value || !versaoSelecionada.value) return
-
-    feedback.registrarErro('publicacao', null)
-
-    try {
-      const id = validarIdPublicacao(versaoSelecionada.value.id)
-      const motivo = justificativa.value.trim()
-
-      if (versaoConfirmada.value && versaoConfirmada.value.situacao !== 'RASCUNHO') {
-        throw new Error('Somente versões em rascunho podem ser devolvidas para correção.')
-      }
-
-      if (!motivo) {
-        throw new Error('Informe o motivo na justificativa para devolver a versão.')
-      }
-
-      reprovando.value = true
-
-      const resposta = await publicacaoService.reprovar(id, motivo)
-      if (destruido) return
-
-      versao.value = resposta
-      justificativa.value = ''
-
-      feedback.notificar(
-        'aviso',
-        'Versão devolvida',
-        `A versão #${versaoSelecionada.value.numero} foi devolvida para correção.`,
-      )
-
-      await carregarFila(false)
-    } catch (erro) {
-      if (!destruido) {
-        feedback.registrarErro('publicacao', erro)
-        feedback.notificar('aviso', 'Atenção', erro.message)
-      }
-    } finally {
-      if (!destruido) reprovando.value = false
-    }
-  }
-
   function obterRotaQuarentena() {
     const execId = versaoSelecionada.value?.execucaoId
+
     if (!execId) {
       feedback.notificar(
         'aviso',
@@ -347,12 +236,12 @@ export function criarControleQualidade() {
       )
       return null
     }
+
     return { path: '/quarentena', query: { execucaoId: execId } }
   }
 
   function destruir() {
     destruido = true
-    consulta?.abort()
     consultaDetalhe?.abort()
     consultaVersoes.abort()
   }
@@ -361,7 +250,8 @@ export function criarControleQualidade() {
     fila,
     versaoSelecionada,
     detalhe,
-    justificativa,
+    ciente,
+    versoesPublicadas,
     carregandoFila: carregandoVersoes,
     carregandoDetalhe,
     enviando,
@@ -372,7 +262,6 @@ export function criarControleQualidade() {
     carregarFila,
     escolherVersao,
     publicar,
-    devolver,
     obterRotaQuarentena,
     destruir,
     fmt: formatarNumero,

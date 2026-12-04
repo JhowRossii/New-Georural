@@ -1,6 +1,9 @@
 import api from './api'
 
-const BASE = '/api/usuarios'
+// US#31 - o backend destas oito rotas AINDA NAO EXISTE. O contrato
+// deste arquivo e a especificacao: lista paginada, perfis, detalhe,
+// criar, editar, desativar/reativar, reenviar convite e divergencias.
+const BASE = '/api/v1/usuarios'
 const descricoes = {
   ADMIN: 'Administra usuários, perfis e configurações da plataforma.',
   GESTOR: 'Gerencia fontes, conjuntos, regras e publicação de dados.',

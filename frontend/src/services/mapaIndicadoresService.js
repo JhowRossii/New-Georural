@@ -152,13 +152,13 @@ export function criarCamadas(imovel) {
               ...indicador,
               nome: 'APP vegetada',
             },
-            {
+            ...(indicador.geojsonPassivo ? [{
               id: 'IAPP-passivo',
               sigla: 'IAPP',
               variante: 'passivo',
               nome: 'Passivo ambiental de APP',
               geojson: indicador.geojsonPassivo,
-            },
+            }] : []),
           ]
         : [indicador],
     ),
@@ -428,20 +428,68 @@ export function obterMensagemErro(erro) {
     : erro?.message || 'Não foi possível carregar os dados do mapa.'
 }
 
+// US#05 + US#12. A API nova devolve o mapa POR VERSAO
+// (GET /api/v1/mapa/{versaoId}), e cada versao e de um indicador so.
+// A tela precisa dos indicadores separados E todos juntos no mesmo
+// imovel, entao a juncao acontece aqui: pega as versoes vigentes, le o
+// mapa de cada uma e funde por codigo CAR.
+//
+// E a divida 18 do estado-atual resolvida pelo caminho "juncao no
+// front"; o outro caminho seria uma rota nova no backend.
+function fundir(imoveis) {
+  const porCar = new Map()
+
+  for (const imovel of imoveis) {
+    const atual = porCar.get(imovel.codigoCar)
+
+    if (!atual) {
+      porCar.set(imovel.codigoCar, imovel)
+      continue
+    }
+
+    const siglas = new Set(atual.indicadores.map((i) => i.sigla))
+
+    atual.indicadores = [
+      ...atual.indicadores,
+      ...imovel.indicadores.filter((i) => !siglas.has(i.sigla)),
+    ]
+
+    if (!atual.geojson.features.length) atual.geojson = imovel.geojson
+    if (atual.municipio == null) atual.municipio = imovel.municipio
+    if (atual.areaTotal == null) atual.areaTotal = imovel.areaTotal
+  }
+
+  return [...porCar.values()]
+}
+
 export function criarMapaIndicadoresService(cliente = api) {
+  async function versoesVigentes(signal) {
+    const { data } = await cliente.get('/api/v1/versoes', { signal })
+    const itens = Array.isArray(data?.itens) ? data.itens : data
+
+    if (!Array.isArray(itens)) {
+      throw new Error('A API retornou uma lista de versões inválida.')
+    }
+
+    return itens.filter((v) => v.situacao === 'VIGENTE' && v.dataPublicacao)
+  }
+
+  async function mapaDaVersao(versaoId, signal) {
+    const { data } = await cliente.get(`/api/v1/mapa/${versaoId}`, { signal })
+    const lista = Array.isArray(data) ? data : Array.isArray(data?.imoveis) ? data.imoveis : []
+    return lista.map(normalizarImovel)
+  }
+
   return {
     async listarMapa({ signal } = {}) {
-      const { data } = await cliente.get('/api/mapa', {
-        signal,
-      })
+      const versoes = await versoesVigentes(signal)
 
-      if (!Array.isArray(data)) {
-        throw new Error(
-          'A API retornou uma listagem de imóveis inválida.',
-        )
-      }
+      // Teto de 20 versoes vigentes: sao 7 indicadores, entao sobra.
+      const mapas = await Promise.all(
+        versoes.slice(0, 20).map((v) => mapaDaVersao(v.id, signal).catch(() => [])),
+      )
 
-      return data.map(normalizarImovel)
+      return fundir(mapas.flat())
     },
 
     async buscarImovel(car, { signal } = {}) {
@@ -450,88 +498,10 @@ export function criarMapaIndicadoresService(cliente = api) {
       }
 
       const codigoCar = car.trim()
+      const imovel = (await this.listarMapa({ signal })).find((item) => item.codigoCar === codigoCar)
 
-      const { data } = await cliente.get(
-        `/api/imoveis/${encodeURIComponent(codigoCar)}`,
-        { signal },
-      )
-
-      const imovel = normalizarImovel(data)
-
-      if (imovel.codigoCar !== codigoCar) {
-        throw new Error(
-          'A API retornou um imóvel diferente do solicitado.',
-        )
-      }
-
-      const indicador = imovel.indicadores.find(
-        (item) => item.sigla === 'IAPP',
-      )
-
-      if (indicador) {
-        try {
-          const { data: resultado } = await cliente.get(
-            '/api/v1/iapp/imoveis/car/' +
-              encodeURIComponent(codigoCar),
-            {
-              signal,
-              params: {
-                incluirGeoJson: true,
-              },
-            },
-          )
-
-          if (
-            resultado?.codigoCar !== codigoCar ||
-            String(resultado.imovelId) !== String(imovel.id) ||
-            resultado.vigente !== 'S'
-          ) {
-            throw new Error(
-              'O resultado IAPP não corresponde ao imóvel e à versão vigente.',
-            )
-          }
-
-          const calculado = resultado.status === 'CALCULADO'
-
-          const geojson = colecao(
-            calculado ? resultado.appVegetadaGeoJson : null,
-          )
-
-          const geojsonPassivo = colecao(
-            calculado ? resultado.passivoGeoJson : null,
-          )
-
-          Object.assign(indicador, {
-            situacao: resultado.status,
-            situacaoTexto: apresentarSituacaoIndicador({
-              sigla: 'IAPP',
-              situacao: resultado.status,
-            }),
-            valorPercentual: calculado
-              ? resultado.iappPct
-              : null,
-            valorHectares: calculado
-              ? resultado.appVegetadaHa
-              : null,
-            valorAbsoluto: calculado
-              ? resultado.passivoHa
-              : null,
-            versaoRegra: resultado.regraVersao,
-            geojson,
-            geojsonPassivo,
-          })
-        } catch (erro) {
-          if (
-            requisicaoCancelada(erro) ||
-            [401, 403].includes(erro?.response?.status)
-          ) {
-            throw erro
-          }
-
-          indicador.avisoGeometria =
-            'Não foi possível carregar as geometrias de APP. ' +
-            'Consulte o imóvel novamente para tentar.'
-        }
+      if (!imovel) {
+        throw new Error('Nenhum resultado publicado para este imóvel.')
       }
 
       return imovel
@@ -539,5 +509,4 @@ export function criarMapaIndicadoresService(cliente = api) {
   }
 }
 
-export const mapaIndicadoresService =
-  criarMapaIndicadoresService()
+export const mapaIndicadoresService = criarMapaIndicadoresService()

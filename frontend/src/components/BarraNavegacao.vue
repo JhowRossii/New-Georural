@@ -142,16 +142,34 @@ const itens = [
     titulo: 'Gestão de usuários',
     icone: 'usuarios',
   },
+  {
+    caminho: '/coleta',
+    titulo: 'Coleta por API',
+    icone: 'api',
+  },
+  {
+    caminho: '/lote',
+    titulo: 'Processar em lote',
+    icone: 'processar',
+  },
+  {
+    caminho: '/download',
+    titulo: 'Baixar resultados',
+    icone: 'arquivos',
+  },
 ]
 
 const itensVisiveis = computed(() =>
   itens.filter((item) => {
     const rota = router.resolve(item.caminho)
+    const exigida = permissaoRota(rota.name)
 
-    return possuiPermissao(
-      autenticacaoService.estado.perfil,
-      permissaoRota(rota.name),
-    )
+    // Rota sem permissao declarada aparece para todos. Antes ela sumia
+    // do menu em silencio, que e como uma tela nova fica invisivel sem
+    // ninguem entender por que.
+    if (!exigida) return true
+
+    return possuiPermissao(autenticacaoService.estado.perfil, exigida)
   }),
 )
 

@@ -15,5 +15,7 @@ public interface EtapaExecucaoRepository extends JpaRepository<EtapaExecucao, Lo
     Optional<EtapaExecucao> findFirstByExecucao_IdAndNomeOrderByTentativaDesc(
             Long execucaoId, Etapa nome);
 
+    boolean existsByExecucao_IdAndSituacao(Long execucaoId, br.com.fatec.georural.entity.SituacaoEtapa situacao);
+
     List<EtapaExecucao> findByExecucao_IdOrderByIniciadaEmAscIdAsc(Long execucaoId);
 }

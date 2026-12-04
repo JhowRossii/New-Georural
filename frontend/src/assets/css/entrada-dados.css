@@ -239,3 +239,5 @@
     width: 100%;
   }
 }
+
+.entrada-contexto {padding:12px 16px;border:1px solid var(--cor-borda);border-radius:10px;background:var(--cor-painel-secundario);align-self:end}.entrada-contexto strong{font-size:13px}.entrada-erro{color:var(--cor-erro);font-size:12px;margin:6px 0}.entrada-lista-arquivos{margin-top:16px;border:1px solid var(--cor-borda);border-radius:10px;padding:14px}.entrada-lista-arquivos-cabecalho,.entrada-arquivo-item{display:flex;align-items:center;justify-content:space-between;gap:12px}.entrada-lista-arquivos ul{list-style:none;padding:0;margin:8px 0 0}.entrada-arquivo-item{border-top:1px solid var(--cor-borda);padding:10px 0}.entrada-arquivo-informacoes{display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere}.entrada-arquivo-informacoes span{font-size:12px;color:var(--cor-texto-secundario)}.entrada-drop{border-color:var(--cor-menu-borda);background:var(--cor-menu-hover)}

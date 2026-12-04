@@ -17,23 +17,11 @@ const resultado = ref(null)
 const carregando = ref(false)
 const erro = ref('')
 let controle
-const indicadores = computed(() => [
-  ...new Map(versoes.value.flatMap((v) => v.indicadores ?? []).map((i) => [i.sigla, i])).values(),
-])
-const disponiveis = computed(() =>
-  versoes.value.filter((v) => v.indicadores?.some((i) => i.sigla === sigla.value)),
-)
-const campos = [
-  { chave: 'percentual', nome: 'Percentual', unidade: '%' },
-  { chave: 'hectares', nome: 'Área', unidade: 'ha' },
-  { chave: 'absoluto', nome: 'Valor absoluto', unidade: '' },
-]
+const indicadores = computed(() => [...new Set(versoes.value.map(v => v.indicador))])
+const disponiveis = computed(() => versoes.value.filter(v => v.indicador === sigla.value))
 const resumoCampos = {
-  totalImoveis: 'Total de imóveis',
-  iguais: 'Iguais',
-  alterados: 'Alterados',
-  apenasEmA: 'Apenas em A',
-  apenasEmB: 'Apenas em B',
+  emComum: 'Comparáveis em comum', igual: 'Iguais', alterou: 'Alterados',
+  saiu: 'Apenas em A', entrou: 'Apenas em B', ambiguo: 'Ambíguos',
 }
 
 function iniciar() {
@@ -50,7 +38,7 @@ async function carregar() {
     const dados = await service.listarVersoes({ signal: atual.signal })
     if (atual.signal.aborted) return
     versoes.value = dados
-    sigla.value = indicadores.value[0]?.sigla ?? ''
+    sigla.value = indicadores.value[0] ?? ''
     selecionarIndicador()
   } catch (e) {
     if (!atual.signal.aborted) erro.value = mensagemErroComparacao(e)
@@ -63,8 +51,8 @@ function selecionarIndicador() {
   carregando.value = false
   resultado.value = null
   erro.value = ''
-  versaoA.value = disponiveis.value[0]?.versaoId ?? ''
-  versaoB.value = disponiveis.value[1]?.versaoId ?? ''
+  versaoA.value = disponiveis.value[0]?.id ?? ''
+  versaoB.value = disponiveis.value[1]?.id ?? ''
 }
 async function comparar(pagina = 0) {
   const atual = iniciar()
@@ -108,8 +96,8 @@ onBeforeUnmount(() => controle?.abort())
           ><span>Indicador</span
           ><select v-model="sigla" @change="selecionarIndicador">
             <option value="" disabled>Selecione</option>
-            <option v-for="i in indicadores" :key="i.sigla" :value="i.sigla">
-              {{ i.sigla }} — {{ i.nome }}
+            <option v-for="i in indicadores" :key="i" :value="i">
+              {{ i }}
             </option>
           </select></label
         >
@@ -125,8 +113,8 @@ onBeforeUnmount(() => controle?.abort())
             "
           >
             <option value="" disabled>Selecione</option>
-            <option v-for="v in disponiveis" :key="v.versaoId" :value="v.versaoId">
-              v{{ v.numero }} · {{ v.competencia }} · {{ v.conjuntoNome }} · {{ v.situacao }}
+            <option v-for="v in disponiveis" :key="v.id" :value="v.id">
+              ID {{ v.id }} · {{ v.competencia }} · Regra v{{ v.regraVersao }} · {{ v.situacao }}
             </option>
           </select>
         </label>
@@ -163,64 +151,29 @@ onBeforeUnmount(() => controle?.abort())
         </section>
         <section class="pg-bloco">
           <h2>Motivos da mudança</h2>
-          <article v-for="(motivo, index) in resultado.motivos" :key="index">
-            <h3>{{ rotulos[motivo.tipo] ?? motivo.tipo }}</h3>
-            <p>{{ motivo.descricao }}</p>
-            <ul>
-              <li v-for="detalhe in motivo.detalhes" :key="detalhe">{{ detalhe }}</li>
-            </ul>
+          <p v-for="motivo in resultado.motivos" :key="motivo">{{ rotulos[motivo] ?? motivo }}</p>
+          <h3>Regra</h3>
+          <p>{{ resultado.regra?.mudou ? 'Alterada' : 'Sem alteração' }}</p>
+          <h3>Parâmetros</h3>
+          <p v-for="p in resultado.parametros" :key="p.chave">{{ p.chave }}: {{ p.valorA ?? 'Ausente' }} → {{ p.valorB ?? 'Ausente' }} {{ p.unidade }} ({{ rotulos[p.situacao] ?? p.situacao }})</p>
+          <h3>Dados de origem</h3>
+          <article v-for="i in resultado.insumos" :key="i.papel">
+            <h4>{{ i.papel }} — {{ rotulos[i.situacao] ?? i.situacao }}</h4>
+            <p>A: {{ i.arquivoA ?? 'Ausente' }} · {{ i.rodadaA }} · {{ i.camadaA }} · {{ i.feicoesA }}</p>
+            <p class="hash">{{ i.hashArquivoA }}</p>
+            <p>B: {{ i.arquivoB ?? 'Ausente' }} · {{ i.rodadaB }} · {{ i.camadaB }} · {{ i.feicoesB }}</p>
+            <p class="hash">{{ i.hashArquivoB }}</p>
           </article>
-          <p v-if="!resultado.motivos?.length">Nenhum motivo de mudança registrado.</p>
-          <div v-if="resultado.lacunas?.length">
-              <h3>O que não foi possível rastrear</h3>
-            <ul>
-              <li v-for="lacuna in resultado.lacunas" :key="lacuna">{{ lacuna }}</li>
-            </ul>
-          </div>
         </section>
         <section class="versoes-detalhes">
-          <article v-for="lado in ['A', 'B']" :key="lado" class="pg-bloco">
-            <h2>Versão {{ lado }} · v{{ resultado['versao' + lado].numero }}</h2>
+          <article v-for="lado in ['a', 'b']" :key="lado" class="pg-bloco">
+            <h2>Versão {{ lado.toUpperCase() }} · ID {{ resultado[lado].id }}</h2>
             <dl>
-              <template
-                v-for="(nome, campo) in {
-                  versaoId: 'Identificador',
-                  conjuntoNome: 'Conjunto',
-                  fonteNome: 'Fonte',
-                  competencia: 'Competência',
-                  situacao: 'Situação',
-                  dataPublicacao: 'Publicação',
-                  hash: 'Hash',
-                  execucaoId: 'Execução',
-                  dagRunId: 'Rodada',
-                }"
-                :key="campo"
-                ><dt>{{ nome }}</dt>
-                <dd>{{ resultado['versao' + lado][campo] ?? 'Não informado' }}</dd></template
-              >
+              <template v-for="(nome, campo) in { indicador: 'Indicador', competencia: 'Competência', situacao: 'Situação', publicadaEm: 'Publicação', hash: 'Hash', regraId: 'ID da regra', regraVersao: 'Versão da regra', registros: 'Registros' }" :key="campo">
+                <dt>{{ nome }}</dt><dd>{{ resultado[lado][campo] ?? 'Não informado' }}</dd>
+              </template>
             </dl>
-            <h3>Regra e parâmetros</h3>
-            <template v-if="resultado['versao' + lado].regra"
-              ><p>
-                {{ resultado['versao' + lado].regra.versao }} ·
-                {{ resultado['versao' + lado].regra.formula }}
-              </p>
-              <ul>
-                <li v-for="p in resultado['versao' + lado].regra.parametros" :key="p.nome">
-                  {{ p.rotulo || p.nome }}: {{ p.valor }} {{ p.unidade }}
-                </li>
-              </ul></template
-            >
-            <p v-else>Regra não registrada.</p>
-            <h3>Dados de origem</h3>
-            <ul>
-              <li v-for="entrada in resultado['versao' + lado].entradas" :key="entrada.versaoId">
-                {{ entrada.conjuntoNome }} · {{ entrada.fonteNome }} · v{{ entrada.numero }} ({{
-                  entrada.versaoId
-                }}) · {{ entrada.competencia }}
-                <p class="hash">{{ entrada.hash ?? 'Hash não informado' }}</p>
-              </li>
-            </ul>
+            <p>{{ lado === 'a' ? resultado.regra?.descricaoA : resultado.regra?.descricaoB }}</p>
           </article>
         </section>
         <section class="pg-bloco">
@@ -235,36 +188,16 @@ onBeforeUnmount(() => controle?.abort())
                   <th>A</th>
                   <th>B</th>
                   <th>Diferença B − A</th>
-                  <th>Motivos</th>
+                  
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="imovel in resultado.imoveis.itens" :key="imovel.imovelId">
-                  <td>{{ imovel.codigoCar }}<br />{{ imovel.nome }}</td>
+                <tr v-for="imovel in resultado.imoveis.itens" :key="imovel.identificador">
+                  <td>{{ imovel.identificador }}</td>
                   <td>{{ rotulos[imovel.situacao] ?? imovel.situacao }}</td>
-                  <td v-for="campo in ['valorA', 'valorB', 'diferenca']" :key="campo">
-                    <template v-if="imovel[campo]"
-                      ><div v-for="metrica in campos" :key="metrica.chave">
-                        {{ metrica.nome }}:
-                        {{
-                          numero(
-                            imovel[campo][metrica.chave],
-                            campo === 'diferenca' && metrica.chave === 'percentual'
-                              ? 'p.p.'
-                              : metrica.unidade,
-                          )
-                        }}
-                      </div>
-                      <div v-if="campo !== 'diferenca'">
-                        {{ imovel[campo].situacao ?? 'Situação não informada' }}
-                      </div></template
-                    ><span v-else>Ausente</span>
-                  </td>
-                  <td>
-                    {{
-                      imovel.motivos?.map((m) => rotulos[m] ?? m).join(', ') || 'Nenhum registrado'
-                    }}
-                  </td>
+                  <td>Área: {{ numero(imovel.valorHaA, 'ha') }}<br />Percentual: {{ numero(imovel.valorPctA, '%') }}<br />Ocorrências: {{ numero(imovel.ocorrenciasA) }}</td>
+                  <td>Área: {{ numero(imovel.valorHaB, 'ha') }}<br />Percentual: {{ numero(imovel.valorPctB, '%') }}<br />Ocorrências: {{ numero(imovel.ocorrenciasB) }}</td>
+                  <td>Área: {{ numero(imovel.deltaHa, 'ha') }}<br />Percentual: {{ numero(imovel.deltaPct, 'p.p.') }}</td>
                 </tr>
               </tbody>
             </table>

@@ -4,7 +4,7 @@ import { identificadorOriginal } from './quarentenaDadosService'
 import {
   quarentenaService,
   requisicaoQuarentenaCancelada,
-  validarIdQuarentena,
+  validarRodadaQuarentena,
 } from './quarentenaService'
 
 function texto(valor) {
@@ -32,9 +32,10 @@ function prepararExecucoes(lista) {
       throw new Error('A listagem contém uma execução inválida.')
     }
 
-    const id = validarIdQuarentena(item.id ?? item.execucaoId)
+    const id = validarRodadaQuarentena(item.rodada)
 
     const nome = texto(
+      item.arquivoNome ??
       item.nomeArquivoBruto ??
       item.nomeArquivo ??
       item.arquivo?.nomeOriginal ??
@@ -82,6 +83,7 @@ function prepararRegistros(lista) {
         ) || 'Não informado',
       tipo:
         texto(
+          item.regra ??
           item.codigoRegra ??
           item.tipoRegra ??
           item.tipo ??
@@ -89,7 +91,7 @@ function prepararRegistros(lista) {
         ) || 'Não informado',
       campo: texto(item.colunaErro ?? item.campo) || 'Não informado',
       motivo: texto(item.motivoErro ?? item.motivo) || 'Não informado',
-      situacao: texto(item.situacao ?? item.status) || 'Não informada',
+      situacao: 'Em quarentena',
       original: item,
     }
   })

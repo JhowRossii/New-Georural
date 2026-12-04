@@ -75,7 +75,11 @@ public class LoteDeProcessamento {
 
             boolean encerrada = false;
             String aviso = "";
-            if (encerrarAoFim) {
+            boolean falhaTerminal = r.estado().etapas().stream()
+                    .filter(e -> e.nome().equals(r.parouEm()))
+                    .max(java.util.Comparator.comparingInt(e -> e.tentativa()))
+                    .map(e -> "FALHOU".equals(e.situacao())).orElse(false);
+            if (encerrarAoFim && (r.completou() || falhaTerminal)) {
                 try {
                     rodadas.encerrar(rodada);
                     encerrada = true;
@@ -88,11 +92,11 @@ public class LoteDeProcessamento {
             }
 
             String mensagem = (r.completou()
-                    ? "As etapas automaticas rodaram ate o fim."
-                    : "Parou em " + r.parouEm() + ", que nao e automatica.") + aviso;
+                    ? "Todas as etapas obrigatorias foram concluidas."
+                    : "Parou em " + r.parouEm() + ": " + (r.passos().isEmpty() ? "" : r.passos().getLast().mensagem())) + aviso;
 
             return new ItemDoLote(arquivoId, rodada, r.completou(), r.parouEm(),
-                    encerrada, r.completou() ? "CONCLUIDO" : "PARCIAL", mensagem, r.estado());
+                    encerrada, r.completou() ? "CONCLUIDO" : falhaTerminal ? "FALHOU" : "PARCIAL", mensagem, rodadas.estado(rodada));
 
         } catch (RuntimeException falha) {
             log.warn("Lote: arquivo {} falhou ({}): {}", arquivoId, rodada, falha.toString());

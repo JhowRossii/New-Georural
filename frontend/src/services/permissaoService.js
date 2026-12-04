@@ -1,17 +1,4 @@
-// Capacidades por perfil. Isto governa APENAS o que a interface mostra - quais
-// itens de menu e quais botoes. Quem decide o que pode de verdade e o back, em
-// SecurityConfig. Esconder botao nao e seguranca.
-//
-// A tabela perfisRequisicao do projeto anterior foi removida: ela repetia a
-// matriz do back no cliente, e matriz em dois lugares e matriz que diverge.
-
-export const PERFIS = Object.freeze([
-  'ADMIN',
-  'GESTOR',
-  'OPERADOR',
-  'ANALISTA',
-  'AUDITOR',
-])
+export const PERFIS = Object.freeze(['ADMIN', 'GESTOR', 'OPERADOR', 'ANALISTA', 'AUDITOR'])
 
 const ROTULOS = Object.freeze({
   ADMIN: 'Administrador',
@@ -21,42 +8,92 @@ const ROTULOS = Object.freeze({
   AUDITOR: 'Auditor',
 })
 
-const capacidades = {
+const capacidades = Object.freeze({
   consultar: PERFIS,
-  operar: ['ADMIN', 'GESTOR', 'OPERADOR'],
-  gerir: ['ADMIN', 'GESTOR'],
-  qualidade: ['ADMIN', 'GESTOR', 'OPERADOR', 'AUDITOR'],
-  administrar: ['ADMIN'],
-}
+
+  operar: Object.freeze(['ADMIN', 'GESTOR', 'OPERADOR']),
+
+  gerir: Object.freeze(['ADMIN', 'GESTOR']),
+
+  qualidade: Object.freeze(['ADMIN', 'GESTOR', 'OPERADOR', 'AUDITOR']),
+
+  auditar: Object.freeze(['ADMIN', 'AUDITOR']),
+
+  administrar: Object.freeze(['ADMIN']),
+})
+
+const permissoesPorRota = Object.freeze({
+  // Administração.
+  GestaoUsuarios: 'administrar',
+  MonitoramentoPlataforma: 'administrar',
+
+  // Operações de ingestão e processamento.
+  Ingestao: 'operar',
+  ProcessarDados: 'operar',
+  ColetaPorApi: 'operar',
+  EnvioEmLote: 'operar',
+
+  // Qualidade e tratamento.
+  QuarentenaDados: 'qualidade',
+  ZonaTratadaDados: 'consultar',
+  QualidadeDados: 'consultar',
+
+  // Auditoria e rastreabilidade.
+  AuditoriaDados: 'consultar',
+  AuditoriaLinhagem: 'auditar',
+  Rastreabilidade: 'consultar',
+
+  // Regras e versionamento.
+  Regras: 'consultar',
+  RegraNovaVersao: 'gerir',
+  RegraDetalheVersao: 'consultar',
+  RegraCompararVersoes: 'consultar',
+
+  // Catálogo.
+  Cadastros: 'consultar',
+
+  // Arquivos.
+  ArquivosRecebidos: 'consultar',
+  DetalheArquivoRecebido: 'consultar',
+
+  // Consultas e indicadores.
+  Imoveis: 'consultar',
+  Indicadores: 'consultar',
+  MapaIndicadores: 'consultar',
+  CompararVersoes: 'consultar',
+  ComparacaoMunicipios: 'consultar',
+
+  // Operação e documentação.
+  PainelOperacao: 'consultar',
+  DocumentacaoApi: 'consultar',
+  DownloadResultados: 'consultar',
+
+  // Página de acesso negado.
+  SemAcesso: 'consultar',
+})
 
 export function rotuloPerfil(perfil) {
   return ROTULOS[perfil] || perfil || ''
 }
 
 export function possuiPermissao(perfil, capacidade = 'consultar') {
-  // ADMIN alcanca tudo, sem excecao e sem caso especial espalhado pelo codigo.
-  if (perfil === 'ADMIN') return true
-  return capacidades[capacidade]?.includes(perfil) ?? false
+  if (!PERFIS.includes(perfil)) {
+    return false
+  }
+
+  if (!Object.hasOwn(capacidades, capacidade)) {
+    return false
+  }
+
+  return capacidades[capacidade].includes(perfil)
 }
 
 export function permissaoRota(nome) {
-  if (nome === 'GestaoUsuarios' || nome === 'MonitoramentoPlataforma') {
-    return 'administrar'
+  if (typeof nome !== 'string' || !Object.hasOwn(permissoesPorRota, nome)) {
+    return null
   }
 
-  if (['QuarentenaDados', 'AuditoriaDados', 'AuditoriaLinhagem'].includes(nome)) {
-    return 'qualidade'
-  }
-
-  if (nome === 'Ingestao' || nome === 'ProcessarDados') {
-    return 'operar'
-  }
-
-  if (nome === 'RegraNovaVersao' || nome === 'Regras') {
-    return 'gerir'
-  }
-
-  return 'consultar'
+  return permissoesPorRota[nome]
 }
 
 export function caminhoRetornoSeguro(valor) {
@@ -69,14 +106,15 @@ export function caminhoRetornoSeguro(valor) {
     return '/imoveis'
   }
 
-  const url = new URL(valor, 'https://georural.local')
+  try {
+    const url = new URL(valor, 'https://georural.local')
 
-  if (
-    url.origin !== 'https://georural.local' ||
-    ['/', '/sem-acesso'].includes(url.pathname)
-  ) {
+    if (url.origin !== 'https://georural.local' || ['/', '/sem-acesso'].includes(url.pathname)) {
+      return '/imoveis'
+    }
+
+    return url.pathname + url.search + url.hash
+  } catch {
     return '/imoveis'
   }
-
-  return url.pathname + url.search + url.hash
 }

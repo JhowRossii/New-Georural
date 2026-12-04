@@ -37,12 +37,23 @@ public final class LeitorShp {
         }
 
         var corpo = ByteBuffer.wrap(bruto).order(ByteOrder.LITTLE_ENDIAN);
+        if (corpo.getInt(28) != 1000) {
+            throw new IOException("Versao de shapefile invalida.");
+        }
         int tipo = corpo.getInt(32);
+        if (tipo == 0 || geometria(tipo).equals("DESCONHECIDO")) {
+            throw new IOException("Tipo de geometria invalido no cabecalho: " + tipo);
+        }
         double lonMin = corpo.getDouble(36);
         double latMin = corpo.getDouble(44);
         double lonMax = corpo.getDouble(52);
         double latMax = corpo.getDouble(60);
 
+        if (!Double.isFinite(lonMin) || !Double.isFinite(latMin)
+                || !Double.isFinite(lonMax) || !Double.isFinite(latMax)
+                || lonMin > lonMax || latMin > latMax) {
+            throw new IOException("Limites espaciais invalidos.");
+        }
         return new Cabecalho(tipo, geometria(tipo), lonMin, latMin, lonMax, latMax);
     }
 

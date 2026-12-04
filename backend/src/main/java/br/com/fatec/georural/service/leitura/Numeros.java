@@ -75,6 +75,14 @@ public final class Numeros {
         return converter(limpo);
     }
 
+    // DBF N/F e numeros JSON usam ponto decimal, sem agrupamento.
+    public static Leitura lerNativo(String texto) {
+        if (texto == null || !texto.trim().matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")) {
+            return Leitura.nenhum();
+        }
+        return converter(texto.trim());
+    }
+
     private static boolean ambiguidadeDeMilhar(String limpo) {
         int ponto = limpo.indexOf('.');
         if (ponto < 0 || ponto != limpo.lastIndexOf('.')) {
@@ -86,7 +94,8 @@ public final class Numeros {
 
     private static Leitura converter(String pronto) {
         try {
-            return Leitura.certo(Double.parseDouble(pronto));
+            double valor = Double.parseDouble(pronto);
+            return Double.isFinite(valor) ? Leitura.certo(valor) : Leitura.nenhum();
         } catch (NumberFormatException naoEraNumero) {
             return Leitura.nenhum();
         }

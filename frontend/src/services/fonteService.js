@@ -120,11 +120,11 @@ export const fonteService = {
   async listar({ signal } = {}) {
     const { data } = await api.get('/api/v1/fontes', { signal })
 
-    if (!Array.isArray(data)) {
+    if (!Array.isArray(data?.itens)) {
       throw new Error('A API retornou uma lista de fontes inválida.')
     }
 
-    return data.map(adaptarFonte)
+    return data.itens.map(adaptarFonte)
   },
 
   async salvar(dados, fontes = []) {

@@ -150,6 +150,21 @@ const router = createRouter({
       component: () => import('../views/MonitoramentoPlataforma.vue'),
     },
     {
+    path: '/download',
+    name: 'DownloadResultados',
+    component: () => import('../views/DownloadResultados.vue'),
+  },
+  {
+    path: '/coleta',
+    name: 'ColetaPorApi',
+    component: () => import('../views/ColetaPorApi.vue'),
+  },
+  {
+    path: '/lote',
+    name: 'EnvioEmLote',
+    component: () => import('../views/EnvioEmLote.vue'),
+  },
+  {
       path: '/sem-acesso',
       name: 'SemAcesso',
       component: () => import('../views/SemAcesso.vue'),

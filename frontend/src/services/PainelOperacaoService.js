@@ -73,6 +73,27 @@ const SITUACAO_POR_FILTRO = {
   COM_RESSALVA: 'COM_RESSALVA',
 }
 
+function validarRodada(valor) {
+  const id = typeof valor === 'string' ? valor.trim() : ''
+  if (!id || /^(undefined|null)$/i.test(id)) throw new Error('Identificador da rodada não informado.')
+  return id
+}
+
+export function metricasRodada(detalhe) {
+  const etapas = Array.isArray(detalhe?.etapas) ? detalhe.etapas : []
+  const ultima = nome => etapas.filter(e => e.nome === nome)
+    .sort((a, b) => b.tentativa - a.tentativa)[0]?.resultado ?? {}
+  const v = ultima('VALIDACAO')
+  const t = ultima('TRATAMENTO')
+  const c = ultima('CALCULO')
+  const p = ultima('PUBLICACAO')
+  return {
+    recebidas: t.gravadas ?? null,
+    rejeitadas: v.registrosReprovados ?? null,
+    versaoId: p.versaoId ?? c.versaoId ?? null,
+  }
+}
+
 export const operacaoService = {
   conjuntos() {
     return requisitar(async () => itens((await api.get('/api/v1/conjuntos', {
@@ -99,7 +120,21 @@ export const operacaoService = {
           ...periodo(dias),
         },
       })
-      return itens(data)
+      const linhas = itens(data)
+      // Limita a concorrência das consultas de detalhe.
+      for (let i = 0; i < linhas.length; i += 6) {
+        await Promise.all(linhas.slice(i, i + 6).map(async (linha) => {
+          try {
+            const detalhe = await operacaoService.etapas(linha.rodada)
+            Object.assign(linha, metricasRodada(detalhe))
+            linha.arquivoNome = detalhe.arquivoNome || linha.arquivoNome
+            linha.conjuntoNome = detalhe.conjuntoNome || linha.conjuntoNome
+          } catch (erro) {
+            linha.erroDetalhe = erro.message
+          }
+        }))
+      }
+      return linhas
     })
   },
 
@@ -109,7 +144,7 @@ export const operacaoService = {
   etapas(rodada) {
     return requisitar(async () => {
       const { data } = await api.get(
-        `/api/v1/rodadas/${encodeURIComponent(rodada)}`,
+        `/api/v1/rodadas/${encodeURIComponent(validarRodada(rodada))}`,
       )
       return data
     })
@@ -122,7 +157,7 @@ export const operacaoService = {
     const alvo = rodada || dagRunId
     return requisitar(async () => {
       const { data } = await api.post(
-        `/api/v1/rodadas/${encodeURIComponent(alvo)}` +
+        `/api/v1/rodadas/${encodeURIComponent(validarRodada(alvo))}` +
         `/etapas/${encodeURIComponent(etapa)}/reexecutar`,
         null,
         { params: { forcar }, timeout: 600000 },
@@ -135,7 +170,7 @@ export const operacaoService = {
   executar(rodada) {
     return requisitar(async () => {
       const { data } = await api.post(
-        `/api/v1/rodadas/${encodeURIComponent(rodada)}/executar`,
+        `/api/v1/rodadas/${encodeURIComponent(validarRodada(rodada))}/executar`,
         null,
         { timeout: 600000 },
       )
@@ -146,7 +181,7 @@ export const operacaoService = {
   encerrar(rodada) {
     return requisitar(async () => {
       const { data } = await api.post(
-        `/api/v1/rodadas/${encodeURIComponent(rodada)}/encerrar`,
+        `/api/v1/rodadas/${encodeURIComponent(validarRodada(rodada))}/encerrar`,
       )
       return data
     })

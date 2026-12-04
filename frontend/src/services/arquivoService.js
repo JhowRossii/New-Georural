@@ -58,23 +58,24 @@ export async function listarDeTodos({ signal } = {}) {
     signal,
   })
 
+  if (!Array.isArray(resposta?.itens) && !Array.isArray(resposta)) throw new Error('Resposta inválida dos conjuntos.')
   const conjuntos = itens(resposta)
   const todos = []
 
   for (const conjunto of conjuntos) {
-    const { data } = await api.get(`/api/v1/conjuntos/${conjunto.id}/arquivos`, {
-      params: { tamanho: 200 },
-      signal,
-    })
-
-    for (const arquivo of itens(data)) {
-      todos.push({
-        ...arquivo,
-        conjuntoId: conjunto.id,
-        conjuntoNome: conjunto.nome,
-        fonteSigla: conjunto.fonteSigla,
-        tipoCodigo: conjunto.tipoCodigo,
+    let pagina = 0
+    while (true) {
+      const { data } = await api.get(`/api/v1/conjuntos/${conjunto.id}/arquivos`, {
+        params: { pagina, tamanho: 200 }, signal,
       })
+      if (!Array.isArray(data?.itens)) throw new Error('Resposta inválida do acervo.')
+      for (const arquivo of data.itens) {
+        todos.push({ ...arquivo, conjuntoId: conjunto.id, conjuntoNome: conjunto.nome,
+          fonteSigla: conjunto.fonteSigla, tipoCodigo: conjunto.tipoCodigo })
+      }
+      if (data.ultima === true || pagina + 1 >= data.totalPaginas) break
+      if (!Number.isInteger(data.totalPaginas) || !data.itens.length) throw new Error('Paginação inválida do acervo.')
+      pagina++
     }
   }
 

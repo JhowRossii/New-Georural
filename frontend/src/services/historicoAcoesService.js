@@ -47,7 +47,7 @@ export function consultaHistoricoCancelada(erro) {
 export function mensagemErroHistorico(erro) {
   const status = erro?.response?.status
   if (status === 401) return 'Entre com uma conta autorizada para consultar o histórico de ações.'
-  if (status === 403) return 'O histórico de ações está disponível somente para o perfil AUDITOR.'
+  if (status === 403) return 'O histórico de ações está disponível somente para os perfis ADMIN e AUDITOR.'
   if (erro?.code === 'ECONNABORTED' || status === 504)
     return 'A consulta demorou demais. Tente novamente.'
   if (erro?.isAxiosError && !erro.response)
@@ -103,9 +103,9 @@ export function normalizarEventoAuditoria(dado) {
       id: dado.usuarioId == null ? null : validarIdHistorico(dado.usuarioId),
       nome: dado.usuarioNome || 'Responsável não informado',
       ip: dado.ip || null,
-      automatico: dado.usuarioId == null && String(dado.usuarioNome).toUpperCase() === 'AIRFLOW',
+      automatico: dado.origem === 'AIRFLOW',
     },
-    marco: dado.entidade === 'VERSAO' && novos?.situacao === 'VIGENTE',
+    marco: dado.entidade === 'VERSAO' && ['VIGENTE', 'PUBLICADA'].includes(novos?.situacao),
   }
 }
 
@@ -193,9 +193,8 @@ export function criarHistoricoAcoesService(cliente = api) {
       )
         throw new Error('Os filtros de período ou paginação são inválidos.')
       const params = {
-        page: pagina,
-        size: tamanho,
-        sort: 'dataHora,desc',
+        pagina,
+        tamanho,
         acao: acao.trim().toUpperCase() || undefined,
         usuarioId: usuarioId ? validarIdHistorico(usuarioId) : undefined,
       }

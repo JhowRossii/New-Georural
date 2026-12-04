@@ -30,14 +30,16 @@ public class Pipeline {
     private final EtapaTratamento tratamento;
     private final EtapaQualidade qualidade;
     private final EtapaExecucaoRepository etapas;
+    private final OrdemDasEtapas ordem;
 
     public Pipeline(Rodadas rodadas, EtapaValidacao validacao, EtapaTratamento tratamento,
-                    EtapaQualidade qualidade, EtapaExecucaoRepository etapas) {
+                    EtapaQualidade qualidade, EtapaExecucaoRepository etapas, OrdemDasEtapas ordem) {
         this.rodadas = rodadas;
         this.validacao = validacao;
         this.tratamento = tratamento;
         this.qualidade = qualidade;
         this.etapas = etapas;
+        this.ordem = ordem;
     }
 
     public record Passo(String etapa, String situacao, String mensagem) {
@@ -52,10 +54,15 @@ public class Pipeline {
         List<Passo> passos = new ArrayList<>();
 
         for (Etapa etapa : Etapa.values()) {
-            if (!etapa.automatica()) {
-                continue;
+            if (etapa == Etapa.PUBLICACAO) {
+                if (ordem.concluidaValida(execucao.getId(), rodada, etapa)) {
+                    passos.add(new Passo(etapa.name(), "JA_CONCLUIDA", "Versao publicada."));
+                    continue;
+                }
+                passos.add(new Passo(etapa.name(), "MANUAL", "Aguardando publicacao pelo gestor."));
+                return new Resultado(rodada, false, etapa.name(), passos, rodadas.estado(rodada));
             }
-            if (jaConcluiu(execucao.getId(), etapa)) {
+            if (ordem.concluidaValida(execucao.getId(), rodada, etapa)) {
                 passos.add(new Passo(etapa.name(), "JA_CONCLUIDA",
                         "Pulada: ja havia tentativa concluida nesta rodada."));
                 continue;
@@ -67,7 +74,7 @@ public class Pipeline {
             // parametro, e parametro inventado vira numero errado.
             if (etapa == Etapa.CALCULO) {
                 passos.add(new Passo(etapa.name(), "MANUAL",
-                        "O calculo precisa de indicador e camadas: chame a rota propria dele."));
+                        "Aguardando definicao do indicador e das bases tratadas necessarias ao calculo."));
                 return new Resultado(rodada, false, etapa.name(), passos, rodadas.estado(rodada));
             }
 
@@ -85,7 +92,7 @@ public class Pipeline {
             passos.add(new Passo(etapa.name(), situacao.name(),
                     ultima.map(e -> e.getMensagem()).orElse(null)));
 
-            if (!situacao.deixaSeguir()) {
+            if (!situacao.deixaSeguir() || !ordem.concluidaValida(execucao.getId(), rodada, etapa)) {
                 return new Resultado(rodada, false, etapa.name(), passos, rodadas.estado(rodada));
             }
         }
@@ -102,11 +109,4 @@ public class Pipeline {
         }
     }
 
-    // A INGESTAO ja aconteceu quando a rodada foi aberta. Repetir aqui
-    // recontaria o pacote sem necessidade.
-    private boolean jaConcluiu(Long execucaoId, Etapa etapa) {
-        return etapas.findFirstByExecucao_IdAndNomeOrderByTentativaDesc(execucaoId, etapa)
-                .map(e -> e.getSituacao().deixaSeguir())
-                .orElse(false);
-    }
 }

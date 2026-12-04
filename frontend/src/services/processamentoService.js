@@ -153,8 +153,8 @@ function adaptarArquivo(dado, pendencia) {
   }
 
   const situacao = pendencia
-    ? (pendencia.ultimaSituacao || 'AGUARDANDO')
-    : 'PROCESSADO'
+    ? (pendencia.ultimaSituacao === 'CONCLUIDA' ? 'AGUARDANDO' : (pendencia.ultimaSituacao || 'AGUARDANDO'))
+    : 'NAO_INFORMADO'
 
   return {
     id: validarId(dado.id),
@@ -185,7 +185,8 @@ function adaptarDetalhe(dado, conteudo) {
     titulo: dado.conjuntoNome || '',
     fonte: dado.fonteSigla || 'Não informada',
     formato: dado.tipoConteudo || 'Não informado',
-    situacao: dado.zonaAtual || '',
+    situacao: ['TRATADA', 'PUBLICADA'].includes(dado.zonaAtual) ? 'PROCESSADO' : 'AGUARDANDO',
+    zonaAtual: dado.zonaAtual || '',
     recebidoEm: formatarData(dado.recebidoEm),
     srid: null,
     tamanho: formatarTamanho(dado.tamanhoBytes),
@@ -231,8 +232,7 @@ export const processamentoService = {
       const [arquivos, pendentes] = await Promise.all([
         listarDeTodos({ signal }),
         api.get('/api/v1/lotes/pendentes', { params: { limite: 200 }, signal })
-          .then((r) => (Array.isArray(r.data) ? r.data : []))
-          .catch(() => []),
+          .then((r) => { if (!Array.isArray(r.data)) throw new Error('Resposta inválida das pendências.'); return r.data }),
       ])
 
       const porArquivo = new Map(
@@ -240,6 +240,7 @@ export const processamentoService = {
       )
 
       return arquivos.map((a) => adaptarArquivo(a, porArquivo.get(String(a.id))))
+        .sort((a, b) => Number(b.id) - Number(a.id))
     })
   },
 
@@ -272,21 +273,16 @@ export const processamentoService = {
     return requisitar(async () => {
       const arquivoId = validarId(id)
 
-      const { data } = await api.post(
-        `/api/v1/arquivos/${arquivoId}/processar`,
-        null,
-        { timeout: 600000 },
-      )
-
-      // A resposta agora e a RODADA, nao o arquivo. A confirmacao certa
-      // e o arquivoId dela bater com o que foi pedido.
-      if (!data || String(data.arquivoId) !== arquivoId) {
-        throw new Error(
-          'O servidor respondeu ao envio, mas a confirmação recebida é inválida. Confirme o recebimento antes de reenviar.',
-        )
+      const { data } = await api.post('/api/v1/lotes/processar',
+        { arquivoIds: [Number(arquivoId)], encerrar: true }, { timeout: 1800000 })
+      const item = data?.itens?.find(i => String(i.arquivoId) === arquivoId)
+      if (!item) throw new Error('Confirmação inválida do processamento. Consulte o estado antes de repetir.')
+      const etapa = item.estado?.etapas?.filter(e => e.nome === item.parouEm).at(-1)
+      if (item.situacao === 'FALHOU' || ['FALHOU', 'RECUSADA'].includes(etapa?.situacao)) {
+        throw new Error(etapa?.mensagem || item.mensagem || 'O processamento falhou.')
       }
-
-      return data
+      if (!item.rodadaEncerrada) throw new Error(item.mensagem || 'Não foi possível confirmar o encerramento da rodada.')
+      return { ...item, mensagem: item.completou ? 'Etapas automáticas concluídas.' : `Processamento interrompido em ${item.parouEm || 'etapa não informada'}. Consulte a rodada.` }
     }, true)
   },
 
@@ -406,7 +402,8 @@ export function criarConsultaProcessamento() {
 
       if (destruido || atual.signal.aborted || consultaDetalhe !== atual) return
 
-      arquivoAtivo.value = detalhe
+      const resumo = arquivos.value.find(a => a.id === String(id))
+      arquivoAtivo.value = { ...detalhe, situacao: resumo && resumo.situacao !== 'NAO_INFORMADO' ? resumo.situacao : detalhe.situacao }
     } catch (erro) {
       if (destruido || atual.signal.aborted || consultaDetalhe !== atual || foiCancelado(erro)) {
         return
@@ -561,8 +558,7 @@ export function criarConsultaProcessamento() {
       } else {
         notificar(
           'sucesso',
-          `${sucessos.length} arquivo(s) encaminhado(s). ` +
-          'A confirmação não indica conclusão do processamento.',
+          `${sucessos.length} arquivo(s) com execução retornada. Consulte a situação de cada rodada.`,
         )
       }
     } finally {

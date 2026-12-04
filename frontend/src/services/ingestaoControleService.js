@@ -144,12 +144,12 @@ export function criarControleIngestao() {
 
     try {
       const fonte = fontes.value.find(item =>
-        item.ativo &&
+        item.ativa &&
         String(item.id) === String(dados?.fonteId),
       )
 
       const conjunto = conjuntos.value.find(item =>
-        item.ativo &&
+        item.situacao === 'ATIVO' &&
         String(item.id) === String(dados?.conjuntoId) &&
         String(item.fonteId) === String(fonte?.id),
       )
@@ -160,79 +160,13 @@ export function criarControleIngestao() {
         )
       }
 
-      if (!['upload', 'api'].includes(dados.metodo)) {
-        throw new Error(
-          'Selecione uma forma de entrada válida.',
-        )
+      if (dados.metodo !== 'upload' || !['UPLOAD', 'AMBOS'].includes(conjunto.formaEntrada)) {
+        throw new Error('O conjunto não permite upload manual.')
       }
-
-      if (
-        (dados.metodo === 'upload' && !conjunto.upload) ||
-        (dados.metodo === 'api' && !conjunto.api)
-      ) {
-        throw new Error(
-          'O conjunto não permite esta forma de entrada.',
-        )
-      }
-
-      let identificadores = []
-      let arquivos = []
-
-      if (dados.metodo === 'upload') {
-        arquivos = Array.from(
-          dados.arquivos ||
-          (dados.arquivo ? [dados.arquivo] : []),
-        ).filter(Boolean)
-
-        if (!arquivos.length) {
-          throw new Error(
-            'Selecione pelo menos um arquivo para enviar.',
-          )
-        }
-      }
-
-      if (dados.metodo === 'api') {
-        if (
-          String(consultaApi.value?.conjuntoId) !==
-          String(conjunto.id)
-        ) {
-          throw new Error(
-            'Consulte a disponibilidade deste conjunto primeiro.',
-          )
-        }
-
-        const disponiveis = consultaApi.value.resposta
-
-        identificadores = itensSelecionados.value.map(item =>
-          item.identificador,
-        )
-
-        if (
-          !Array.isArray(disponiveis) ||
-          !identificadores.length ||
-          identificadores.some(id =>
-            !disponiveis.some(item =>
-              item.identificador === id && !item.jaRecebido,
-            ),
-          )
-        ) {
-          throw new Error(
-            'Selecione itens disponíveis para importar.',
-          )
-        }
-      }
-
+      const arquivos = Array.from(dados.arquivos || []).filter(Boolean)
+      if (!arquivos.length) throw new Error('Selecione pelo menos um arquivo.')
       enviando.value = true
-
-      const resposta = dados.metodo === 'upload'
-        ? await ingestaoService.enviarUpload(
-            conjunto.id,
-            arquivos,
-          )
-        : await ingestaoService.importar(
-            conjunto.id,
-            identificadores,
-          )
+      const resposta = await ingestaoService.enviarUpload(conjunto.id, arquivos, dados.competencia)
 
       if (destruido) return
 
@@ -243,31 +177,11 @@ export function criarControleIngestao() {
 
       resultado.value = resposta
 
-      if (dados.metodo === 'upload') {
-        const aceitos = resposta.filter(item => item.aceito).length
-        const recusados = resposta.length - aceitos
-
-        notificar(
-          recusados > 0 ? 'aviso' : 'sucesso',
-          `${aceitos} arquivo(s) recebido(s) e ${recusados} recusado(s).`,
-        )
-      } else {
-        const falhas = resposta.itens
-          .filter(item => item.status === 'FALHA')
-          .map(item =>
-            `${item.nome || item.identificador}: ${item.mensagem}`,
-          )
-
-        const resumo =
-          `${resposta.importados} importado(s), ` +
-          `${resposta.jaRecebidos} já recebido(s) e ` +
-          `${resposta.falhas} falha(s).`
-
-        notificar(
-          resposta.falhas > 0 ? 'aviso' : 'sucesso',
-          [resumo, ...falhas].join(' '),
-        )
-      }
+      const aceitos = resposta.filter(a => a.aceito).length
+      const duplicados = resposta.filter(a => a.situacao === 'DUPLICADO').length
+      const recusados = resposta.length - aceitos - duplicados
+      notificar(recusados ? 'aviso' : 'sucesso',
+        `${aceitos} recebido(s), ${duplicados} duplicado(s) e ${recusados} recusado(s).`)
 
       consultaApi.value = null
       itensSelecionados.value = []

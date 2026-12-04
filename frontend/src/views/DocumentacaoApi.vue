@@ -9,8 +9,9 @@ defineOptions({
 const urlBase = ref(import.meta.env.VITE_API_URL || '')
 const grupos = ref([])
 const convencoes = ref([])
-const tetoPorPagina = ref(null)
-const limiteRespostaSegundos = ref(null)
+const totalMetodos = ref(0)
+const totalSchemas = ref(0)
+const erro = ref('')
 
 const carregando = ref(false)
 const busca = ref('')
@@ -38,14 +39,60 @@ function partesCaminho(path) {
   return path.split(/(\{[^}]+\})/g).filter(Boolean)
 }
 
+// A tela lia um catalogo que nunca era preenchido -- o try estava
+// vazio. Agora ela le a especificacao OpenAPI que o proprio backend
+// publica em /v3/api-docs, entao o que aparece aqui e exatamente o
+// que a API oferece, sem lista escrita a mao para envelhecer.
 async function carregarDocumentacao() {
   carregando.value = true
-  try {//
+  erro.value = ''
+
+  try {
+    const origem = urlBase.value.replace(/\/api\/v1\/?$/, '')
+    const resposta = await fetch(`${origem}/v3/api-docs`, {
+      headers: { Accept: 'application/json' },
+    })
+
+    if (!resposta.ok) {
+      throw new Error(`A especificação respondeu ${resposta.status}.`)
+    }
+
+    const spec = await resposta.json()
+    const porTag = new Map()
+    let metodos = 0
+
+    for (const [caminho, verbos] of Object.entries(spec.paths ?? {})) {
+      for (const [verbo, operacao] of Object.entries(verbos ?? {})) {
+        if (!['get', 'post', 'put', 'patch', 'delete'].includes(verbo)) continue
+
+        metodos += 1
+
+        const tag = String(operacao.tags?.[0] ?? caminho.split('/')[3] ?? 'geral')
+        if (!porTag.has(tag)) porTag.set(tag, { tag, desc: '', rotas: [] })
+
+        porTag.get(tag).rotas.push({
+          p: caminho.replace(/^\/api\/v1/, ''),
+          d: operacao.summary || operacao.description || 'Sem descrição na especificação.',
+          m: verbo.toUpperCase(),
+          t: '',
+        })
+      }
+    }
+
+    for (const t of spec.tags ?? []) {
+      if (porTag.has(t.name)) porTag.get(t.name).desc = t.description ?? ''
+    }
+
+    grupos.value = [...porTag.values()].sort((a, b) => a.tag.localeCompare(b.tag, 'pt-BR'))
+    totalMetodos.value = metodos
+    totalSchemas.value = Object.keys(spec.components?.schemas ?? {}).length
+  } catch (e) {
+    erro.value = `${e.message || 'Não foi possível ler a especificação.'} O Swagger continua acessível pelos botões acima.`
+    grupos.value = []
   } finally {
     carregando.value = false
   }
 }
-
 async function copiarBase() {
   if (!urlBase.value) return
   if (navigator.clipboard) {
@@ -123,6 +170,13 @@ onMounted(() => {
         </div>
       </section>
 
+      <p v-if="erro" class="pg-bloco" role="alert">
+        {{ erro }}
+        <button type="button" class="pg-botao" @click="carregarDocumentacao">
+          Tentar novamente
+        </button>
+      </p>
+
       <section class="doc-metricas" aria-label="Resumo técnico da API">
         <article class="pg-bloco doc-metrica">
           <span class="doc-metrica-k">Rotas</span>
@@ -137,17 +191,15 @@ onMounted(() => {
         </article>
 
         <article class="pg-bloco doc-metrica">
-          <span class="doc-metrica-k">Teto por página</span>
-          <strong class="doc-metrica-v">{{ tetoPorPagina ?? '—' }}</strong>
-          <span class="doc-metrica-m">itens por resposta</span>
+          <span class="doc-metrica-k">Operações</span>
+          <strong class="doc-metrica-v">{{ totalMetodos }}</strong>
+          <span class="doc-metrica-m">GET, POST, PUT, PATCH e DELETE</span>
         </article>
 
         <article class="pg-bloco doc-metrica">
-          <span class="doc-metrica-k">Limite de resposta</span>
-          <strong class="doc-metrica-v">
-            {{ limiteRespostaSegundos != null ? `${limiteRespostaSegundos}s` : '—' }}
-          </strong>
-          <span class="doc-metrica-m">tempo máximo esperado</span>
+          <span class="doc-metrica-k">Schemas</span>
+          <strong class="doc-metrica-v">{{ totalSchemas }}</strong>
+          <span class="doc-metrica-m">formatos de resposta documentados</span>
         </article>
       </section>
 
@@ -202,7 +254,7 @@ onMounted(() => {
               :key="rota.p"
               class="doc-rota"
             >
-              <span class="pg-selo pg-selo--sucesso doc-verbo">GET</span>
+              <span class="pg-selo doc-verbo" :class="rota.m === 'GET' ? 'pg-selo--sucesso' : 'pg-selo--aviso'">{{ rota.m }}</span>
               <span class="pg-mono doc-caminho">
                 /api/v1<template
                   v-for="(parte, idx) in partesCaminho(rota.p)"

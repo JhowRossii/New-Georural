@@ -10,9 +10,9 @@ const estado = autenticacaoService.estado
 <template>
   <BarraNavegacao />
   <main class="pagina" role="main">
-    <h1>Acesso nao permitido</h1>
+    <h1>Acesso não permitido</h1>
     <p>
-      Seu perfil ({{ rotuloPerfil(estado.perfil) }}) nao tem permissao para
+      Seu perfil ({{ rotuloPerfil(estado.perfil) }}) não tem permissão para
       esta pagina.
     </p>
     <!-- So aparece quando a negacao veio do back. Bloqueio feito aqui no

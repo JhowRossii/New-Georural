@@ -1,8 +1,14 @@
 import api from './api'
 
+// US#16. A API nova nao tem listagem propria de resultados: o ponto
+// de partida da trilha e a versao publicada.
+//   GET /api/v1/versoes                 -> de onde partir
+//   GET /api/v1/versoes/{id}/linhagem   -> a trilha ate a origem
+//   GET /api/v1/rodadas/{rodada}        -> a execucao que gerou
 let rotasConfiguradas = {
-  resultados: '/api/linhagem/resultados',
-  linhagem: id => `/api/linhagem/resultados/${encodeURIComponent(id)}`,
+  resultados: '/api/v1/versoes',
+  linhagem: id => `/api/v1/versoes/${encodeURIComponent(id)}/linhagem`,
+  execucao: rodada => `/api/v1/rodadas/${encodeURIComponent(rodada)}`,
 }
 
 export function requisicaoAuditoriaCancelada(erro) {
@@ -164,23 +170,12 @@ function validarObjeto(dados) {
 }
 
 function validarLista(dados) {
-  if (Array.isArray(dados)) {
-    return dados
-  }
+  if (Array.isArray(dados)) return dados
+  if (dados && typeof dados === 'object' && Array.isArray(dados.itens)) return dados.itens
+  if (dados && typeof dados === 'object' && Array.isArray(dados.content)) return dados
 
-  if (
-    dados &&
-    typeof dados === 'object' &&
-    Array.isArray(dados.content)
-  ) {
-    return dados
-  }
-
-  throw new Error(
-    'O backend retornou uma listagem de auditoria inválida.',
-  )
+  throw new Error('O backend retornou uma listagem de auditoria inválida.')
 }
-
 async function executarConsulta(
   tipo,
   {
@@ -220,36 +215,43 @@ async function executarConsulta(
 }
 
 export const auditoriaService = {
-  listarResultados(
-    filtros = {},
-    { signal } = {},
-  ) {
+  async consultarArquivo(id) {
+    const { data } = await api.get(`/api/v1/arquivos/${validarIdAuditoria(id)}`)
+    return validarObjeto(data)
+  },
+  listarResultados(filtros = {}, { signal } = {}) {
     return executarConsulta('resultados', {
       params: filtros,
       signal,
-      validar: validarLista,
+      // So versao publicada e ponto de partida de uma trilha.
+      validar: (dados) => validarLista(dados).filter((v) => v?.dataPublicacao),
     })
   },
 
-  consultarLinhagem(
-    resultadoId,
-    { signal } = {},
-  ) {
+  consultarLinhagem(versaoId, { signal } = {}) {
     return executarConsulta('linhagem', {
-      id: resultadoId,
+      id: versaoId,
       signal,
       validar: validarObjeto,
     })
   },
 
-  consultarExecucao(
-    execucaoId,
-    { signal } = {},
-  ) {
-    return executarConsulta('execucao', {
-      id: execucaoId,
-      signal,
-      validar: validarObjeto,
-    })
+  // A rodada e uma string (georural-c1-a29), nao um numero -- por isso
+  // esta consulta nao passa pelo validarIdAuditoria.
+  async consultarExecucao(rodada, { signal } = {}) {
+    try {
+      const chave = String(rodada ?? '').trim()
+      if (!chave || /^(undefined|null)$/i.test(chave)) throw new Error('Informe a rodada.')
+
+      const { data } = await api.get(`/api/v1/rodadas/${encodeURIComponent(chave)}`, {
+        signal,
+        timeout: 30000,
+      })
+
+      return validarObjeto(data)
+    } catch (erro) {
+      if (requisicaoAuditoriaCancelada(erro)) throw erro
+      throw new Error(mensagemErroAuditoria(erro), { cause: erro })
+    }
   },
 }

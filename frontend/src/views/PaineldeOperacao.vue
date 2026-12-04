@@ -39,6 +39,7 @@ function apresentarSituacao(valor) {
     EM_ANDAMENTO: ['roxo', 'Em andamento'],
     PENDENTE: ['roxo', 'Aguardando'],
     NAO_RODOU: ['neutro', 'Não rodou'],
+    INCONSISTENTE: ['erro', 'Inconsistente'],
   }
 
   const [classe, texto] = mapa[valor] ?? ['neutro', valor || '—']
@@ -149,6 +150,9 @@ onBeforeUnmount(() => {
             <option value="FALHOU">Só as que falharam</option>
             <option value="COM_RESSALVA">Com ressalva</option>
             <option value="CONCLUIDA">Concluídas</option>
+            <option value="PENDENTE">Aguardando etapas</option>
+            <option value="EM_ANDAMENTO">Em andamento</option>
+            <option value="INCONSISTENTE">Inconsistentes</option>
           </select>
         </label>
 
@@ -177,23 +181,23 @@ onBeforeUnmount(() => {
         <article>
           <strong>{{ fmt(resumo.execucoes) }}</strong>
           <span>execuções no período</span>
-          <small>{{ fmt(resumo.execucoesAutomaticas) }} automáticas, {{ fmt(resumo.execucoesManuais) }} manuais</small>
+          <small>{{ fmt(resumo.concluidas) }} concluídas, {{ fmt(resumo.emAndamento) }} em andamento</small>
         </article>
 
-        <article :class="{ 'pg-card--alerta': resumo.execucoesFalhadas }">
-          <strong>{{ fmt(resumo.execucoesFalhadas) }}</strong>
+        <article :class="{ 'pg-card--alerta': resumo.falhadas }">
+          <strong>{{ fmt(resumo.falhadas) }}</strong>
           <span>falharam</span>
-          <small>{{ falhaMaisAntiga }}</small>
+          <small>{{ fmt(resumo.porSituacao?.find(x => x.situacao === 'INCONSISTENTE')?.quantas) }} inconsistentes</small>
         </article>
 
         <article>
-          <strong>{{ fmt(resumo.quarentenaPendente) }}</strong>
+          <strong>{{ fmt(resumo.registrosEmQuarentena) }}</strong>
           <span>na quarentena</span>
-          <small>pendentes de resolução</small>
+          <small>registros detectados no período</small>
         </article>
 
         <article>
-          <strong>{{ resumo.duracaoMedia || '—' }}</strong>
+          <strong>{{ resumo.duracaoMediaSegundos == null ? '—' : `${resumo.duracaoMediaSegundos}s` }}</strong>
           <span>duração média</span>
           <small>da rodada completa</small>
         </article>
@@ -211,25 +215,25 @@ onBeforeUnmount(() => {
               <tr>
                 <th>Quando</th>
                 <th>Conjunto e arquivo</th>
-                <th>Origem</th>
-                <th class="num">Feições</th>
+                <th>Rodada</th>
+                <th class="num" title="Feições gravadas no tratamento">Feições</th>
                 <th class="num">Rejeitadas</th>
-                <th>Versão</th>
+                <th title="Identificador da versão de resultado">Versão</th>
                 <th>Situação</th>
               </tr>
             </thead>
 
             <tbody>
-              <tr v-for="e in lista" :key="e.dagRunId" @click="abrir(e)">
-                <td>{{ fmtData(e.inicio) }}</td>
+              <tr v-for="e in lista" :key="e.rodada" @click="abrir(e)">
+                <td>{{ fmtData(e.abertaEm) }}</td>
 
-                <td><strong>{{ e.conjuntoNome || '—' }}</strong></td>
+                <td><strong>{{ e.conjuntoNome || '—' }}</strong><br />{{ e.arquivoNome || '—' }}</td>
 
-                <td>{{ e.automatica ? (e.canalEntrada || 'pipeline') : 'pela tela' }}</td>
+                <td>{{ e.aberta ? 'Aberta' : 'Encerrada' }}</td>
 
-                <td class="num">{{ fmt(e.recebidas) }}</td>
-                <td class="num">{{ fmt(e.rejeitadas) }}</td>
-                <td>{{ e.versaoNumero ? `#${e.versaoNumero}` : '—' }}</td>
+                <td class="num" :title="e.erroDetalhe || 'Feições gravadas no tratamento'">{{ e.recebidas ?? '—' }}</td>
+                <td class="num">{{ e.rejeitadas ?? '—' }}</td>
+                <td>{{ e.versaoId != null ? `#${e.versaoId}` : '—' }}</td>
 
                 <td>
                   <span class="pg-selo" :class="`pg-selo--${apresentarSituacao(e.situacao).classe}`">
@@ -258,8 +262,7 @@ onBeforeUnmount(() => {
       </section>
     </main>
 
-    <ModalEtapasExecucao v-if="execucaoAberta" :execucao="execucaoAberta" @fechar="fechar"
-      @reprocessado="carregar" />
+    <ModalEtapasExecucao v-if="execucaoAberta" :execucao="execucaoAberta" @fechar="fechar" />
   </div>
 </template>
 

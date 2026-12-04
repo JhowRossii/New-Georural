@@ -6,7 +6,13 @@ export {
   requisicaoQuarentenaCancelada,
 } from './quarentenaErroService'
 
-const BASE = '/api/v1/qualidade'
+export function validarRodadaQuarentena(valor) {
+  const rodada = String(valor ?? '').trim()
+  if (!/^georural-c[1-9]\d*-a[1-9]\d*$/.test(rodada) || rodada.length > 60) {
+    throw new Error('Informe uma rodada válida.')
+  }
+  return rodada
+}
 
 export function validarIdQuarentena(valor) {
   const id = String(valor ?? '').trim()
@@ -35,7 +41,14 @@ function inteiro(valor, padrao, minimo, maximo) {
   return numero
 }
 
-export function validarPaginaQuarentena(dados, pagina) {
+export function validarPaginaQuarentena(resposta, pagina) {
+  const dados = {
+    content: resposta?.itens,
+    number: resposta?.pagina,
+    size: resposta?.tamanho,
+    totalElements: resposta?.totalItens,
+    totalPages: resposta?.totalPaginas,
+  }
   if (
     !dados ||
     !Array.isArray(dados.content) ||
@@ -61,72 +74,35 @@ export function validarPaginaQuarentena(dados, pagina) {
   return dados
 }
 
-function parametros(filtros, ordenacao) {
-  const params = {
-    page: inteiro(filtros.page, 0, 0, Number.MAX_SAFE_INTEGER),
-    size: inteiro(filtros.size, 20, 1, 100),
-    sort: ordenacao,
+function parametros(filtros) {
+  return {
+    pagina: inteiro(filtros.page, 0, 0, 2147483647),
+    tamanho: inteiro(filtros.size, 20, 1, 100),
   }
-
-  if (filtros.conjuntoId != null && filtros.conjuntoId !== '') {
-    params.conjuntoId = validarIdQuarentena(filtros.conjuntoId)
-  }
-
-  return params
 }
 
 export const quarentenaService = {
   listarExecucoes(filtros = {}, { signal } = {}) {
     return executarConsultaQuarentena(async () => {
-      const params = parametros(filtros, 'inicio,desc')
-
-      const { data } = await api.get(`${BASE}/execucoes`, {
-        params,
-        signal,
-      })
-
-      validarPaginaQuarentena(data, params.page)
-
-      data.content.forEach(item => {
-        validarIdQuarentena(item?.id)
-      })
-
-      return data
+      const params = parametros(filtros)
+      if (filtros.conjuntoId != null && filtros.conjuntoId !== '') {
+        params.conjunto = validarIdQuarentena(filtros.conjuntoId)
+      }
+      const { data } = await api.get('/api/v1/operacao/execucoes', { params, signal })
+      const pagina = validarPaginaQuarentena(data, params.pagina)
+      pagina.content.forEach(item => validarRodadaQuarentena(item?.rodada))
+      return pagina
     })
   },
 
   listarRegistros(execucaoId, filtros = {}, { signal } = {}) {
     return executarConsultaQuarentena(async () => {
-      const params = parametros(filtros, 'dataRegistro,desc')
-
-      params.execucaoId = validarIdQuarentena(execucaoId)
-
-      if (filtros.situacao) {
-        const situacao = String(filtros.situacao).trim().toUpperCase()
-
-        if (!['PENDENTE', 'CORRIGIDO', 'DESCARTADO'].includes(situacao)) {
-          throw new Error('Selecione uma situação de quarentena válida.')
-        }
-
-        params.situacao = situacao
-      }
-
-      const { data } = await api.get(`${BASE}/quarentena`, {
-        params,
-        signal,
-      })
-
-      validarPaginaQuarentena(data, params.page)
-
-      data.content.forEach(item => {
-        validarIdQuarentena(item?.quarentenaId)
-
-        if (validarIdQuarentena(item?.execucaoId) !== params.execucaoId) {
-          throw new Error('A API retornou registros de outra execução.')
-        }
-      })
-
-      return data
+      const rodada = validarRodadaQuarentena(execucaoId)
+      const params = parametros(filtros)
+      const { data } = await api.get(`/api/v1/rodadas/${encodeURIComponent(rodada)}/quarentena`, { params, signal })
+      const pagina = validarPaginaQuarentena(data, params.pagina)
+      pagina.content.forEach(item => validarIdQuarentena(item?.id))
+      return pagina
     })
   },
 
@@ -140,7 +116,7 @@ export const quarentenaService = {
 
       const id = validarIdQuarentena(registroId)
 
-      if (!registro || validarIdQuarentena(registro.quarentenaId) !== id) {
+      if (!registro || validarIdQuarentena(registro.id) !== id) {
         throw new Error(
           'Selecione novamente o registro na listagem de quarentena.',
         )

@@ -139,6 +139,7 @@ public class ColetorDeAmostras {
                 cabecalho = LeitorShp.ler(entrada);
             }
 
+            long quantidade = conferirEstruturaShp(shp, cabecalho.tipo());
             Path dbf = irmao(shp, "dbf");
             Path prj = irmao(shp, "prj");
             Charset codificacao = Codificacoes.doDbf(irmao(shp, "cpg"));
@@ -156,6 +157,12 @@ public class ColetorDeAmostras {
                 tabela = LeitorDbf.ler(entrada, codificacao, tetoDeRegistros);
             }
 
+            if (quantidade != tabela.totalDeRegistros()) {
+                throw new IOException("Quantidade de registros SHP e DBF divergente.");
+            }
+            if (quantidade == 0) {
+                throw new IOException("Shapefile sem registros.");
+            }
             var nomes = tabela.campos().stream().map(LeitorDbf.Campo::nome).toList();
             var tipos = tabela.campos().stream().collect(java.util.stream.Collectors.toMap(
                     LeitorDbf.Campo::nome, LeitorDbf.Campo::tipoLegivel, (a, b) -> a,
@@ -169,6 +176,36 @@ public class ColetorDeAmostras {
 
         } catch (Exception falha) {
             return Amostra.falha(camada, "SHP", "Nao deu para ler esta camada: " + falha.getMessage());
+        }
+    }
+
+    private static long conferirEstruturaShp(Path shp, int tipo) throws IOException {
+        long tamanho = Files.size(shp);
+        try (var entrada = new java.io.DataInputStream(Files.newInputStream(shp))) {
+            entrada.skipNBytes(24);
+            long declarado = 2L * entrada.readInt();
+            if (declarado != tamanho) {
+                throw new IOException("Tamanho declarado no SHP difere do tamanho real.");
+            }
+            entrada.skipNBytes(72);
+            long restante = tamanho - 100;
+            long registros = 0;
+            while (restante > 0) {
+                if (restante < 12) throw new IOException("Registro SHP truncado.");
+                int numero = entrada.readInt();
+                long bytes = 2L * entrada.readInt();
+                if (numero != registros + 1 || bytes < 4 || bytes > restante - 8) {
+                    throw new IOException("Cabecalho de registro SHP invalido.");
+                }
+                int tipoRegistro = Integer.reverseBytes(entrada.readInt());
+                if (tipoRegistro != tipo) {
+                    throw new IOException("Geometria nula ou tipo divergente no registro SHP " + numero);
+                }
+                entrada.skipNBytes(bytes - 4);
+                restante -= bytes + 8;
+                registros++;
+            }
+            return registros;
         }
     }
 
@@ -193,7 +230,8 @@ public class ColetorDeAmostras {
             return new Amostra(camada, "GEOJSON", colecao.epsg(), colecao.geometria(),
                     colecao.propriedades(), Map.of(), colecao.registros(),
                     colecao.total(), colecao.completa(),
-                    colecao.completa() ? null : "A leitura parou antes do fim da colecao.");
+                    colecao.completa() ? null : "A leitura parou antes do fim da colecao.",
+                    colecao.numerosNativosPorLinha());
         } catch (Exception falha) {
             return Amostra.falha(camada, "GEOJSON", "Nao deu para ler o GeoJSON: " + falha.getMessage());
         }

@@ -62,6 +62,28 @@ public class Usuario {
     // Nome e email so sao atualizados quando o token os traz: o token de
     // client_credentials da conta de maquina nao tem esses claims, e sem
     // esta guarda a identidade dela seria apagada a cada chamada.
+    // US#31. Nasce ativa e ja vinculada ao Keycloak: conta sem
+    // keycloakId e conta que ninguem consegue usar.
+    public Usuario(Perfil perfil, String keycloakId, String nome, String email) {
+        this.perfil = perfil;
+        this.keycloakId = keycloakId;
+        this.nome = nome;
+        this.email = email;
+        this.status = "S";
+    }
+
+    public void alterarNome(String nome) {
+        this.nome = nome;
+    }
+
+    public void alterarPerfil(Perfil perfil) {
+        this.perfil = perfil;
+    }
+
+    public void definirAtivo(boolean ativo) {
+        this.status = ativo ? "S" : "N";
+    }
+
     public void registrarAcesso(Instant quando, String nomeDoToken, String emailDoToken) {
         this.ultimoLogin = quando;
         if (nomeDoToken != null && !nomeDoToken.isBlank()) {

@@ -21,6 +21,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.text.Normalizer;
 import java.util.List;
 import java.util.Locale;
 
@@ -67,7 +71,7 @@ public class ColetaPorApi {
         this.lote = lote;
     }
 
-    private record Alvo(String nome, String formaEntrada, String endereco, String formato) {
+    private record Alvo(String fonte, String nome, String formaEntrada, String endereco, String formato) {
     }
 
     public ColetaResponse coletar(Long conjuntoId, String competencia, Long usuarioId,
@@ -102,10 +106,9 @@ public class ColetaPorApi {
 
             recusarRespostaRuim(status, tipo, bytes);
 
-            String nome = nomear(uri, alvo.nome(), formato);
-
             RecebimentoDeArquivos.Envio envio =
                     recebimento.abrir(conjuntoId, competencia, usuarioId);
+            String nome = nomear(alvo, envio.competencia(), formato);
 
             ResultadoDoEnvio resultado;
             try (InputStream conteudo = Files.newInputStream(temporario)) {
@@ -143,12 +146,12 @@ public class ColetaPorApi {
         // JdbcTemplate e nao a entidade: sao quatro colunas de leitura e
         // nenhuma delas precisa do ciclo de vida do Hibernate.
         List<Alvo> achados = jdbc.query("""
-                SELECT con_nome, con_forma_entrada, con_api_endpoint, con_api_formato
-                  FROM CONJUNTO_DADOS
-                 WHERE con_id = ?
+                SELECT f.fon_sigla, c.con_nome, c.con_forma_entrada, c.con_api_endpoint, c.con_api_formato
+                  FROM CONJUNTO_DADOS c JOIN FONTE_DO_DADO f ON f.fon_id = c.fon_id
+                 WHERE c.con_id = ?
                 """,
                 (rs, i) -> new Alvo(rs.getString(1), rs.getString(2),
-                        rs.getString(3), rs.getString(4)),
+                        rs.getString(3), rs.getString(4), rs.getString(5)),
                 conjuntoId);
 
         if (achados.isEmpty()) {
@@ -205,30 +208,25 @@ public class ColetaPorApi {
     // URL nao termina com a extensao do formato declarado, ela e posta --
     // senao um endereco como /ows?service=WFS entraria sem extensao e
     // seria recusado por formato.
-    private static String nomear(URI uri, String conjuntoNome, FormatoApi formato) {
-        String caminho = uri.getPath() == null ? "" : uri.getPath();
-        int barra = caminho.lastIndexOf('/');
-        String base = (barra >= 0 ? caminho.substring(barra + 1) : caminho)
-                .replaceAll("[^A-Za-z0-9._-]", "");
-
-        if (base.isBlank()) {
-            base = "coleta-" + conjuntoNome.toLowerCase(Locale.ROOT)
-                    .replaceAll("[^a-z0-9]+", "-").replaceAll("(^-|-$)", "");
-        }
-        if (base.length() > LIMITE_NOME) {
-            base = base.substring(0, LIMITE_NOME);
-        }
-
+    private static String nomear(Alvo alvo, String competencia, FormatoApi formato) {
+        String base = segmento(alvo.fonte()) + "_" + segmento(alvo.nome());
+        if (base.length() > LIMITE_NOME) base = base.substring(0, LIMITE_NOME);
+        String instante = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmssSSS'Z'")
+                .withZone(ZoneOffset.UTC).format(Instant.now());
         String extensao = switch (formato) {
             case GEOJSON -> "geojson";
             case JSON -> "json";
             case CSV -> "csv";
             case WFS -> "xml";
         };
+        return base + "_" + competencia + "_" + instante + "." + extensao;
+    }
 
-        return base.toLowerCase(Locale.ROOT).endsWith("." + extensao)
-                ? base
-                : base + "." + extensao;
+    private static String segmento(String valor) {
+        String texto = Normalizer.normalize(valor == null ? "" : valor, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "").toUpperCase(Locale.ROOT)
+                .replaceAll("[^A-Z0-9]+", "_").replaceAll("^_+|_+$", "");
+        return texto.isEmpty() ? "SEM_NOME" : texto;
     }
 
     private static void apagar(Path temporario) {

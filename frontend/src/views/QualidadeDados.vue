@@ -13,7 +13,7 @@ const {
   fila,
   versaoSelecionada: versao,
   detalhe,
-  justificativa,
+  ciente,
   carregandoFila,
   carregandoDetalhe,
   enviando,
@@ -24,7 +24,6 @@ const {
   carregarFila,
   escolherVersao,
   publicar,
-  devolver,
   obterRotaQuarentena,
   destruir,
   fmt,
@@ -448,40 +447,30 @@ onBeforeUnmount(() => destruir())
             </p>
 
             <div class="qualidade-decisao" style="margin-top: 14px">
-              <label for="justificativa">
-                Justificativa ou motivo da decisão
+              <label v-if="detalhe.quarentena" class="qualidade-ciente">
+                <input v-model="ciente" type="checkbox" :disabled="enviando" />
+                <span>
+                  Estou ciente de que {{ fmt(detalhe.quarentena) }} feição(ões) ficaram
+                  na quarentena e não entram nesta versão.
+                </span>
               </label>
-
-              <textarea
-                id="justificativa"
-                v-model="justificativa"
-                :disabled="enviando"
-                placeholder="Informe a justificativa para publicar ou o motivo para devolver a versão."
-              ></textarea>
 
               <div class="qualidade-decisao-acoes">
                 <button
                   type="button"
-                  class="qualidade-botao qualidade-botao--recusar"
-                  :disabled="enviando"
-                  @click="devolver"
-                >
-                  {{ enviando ? 'Enviando...' : 'Devolver para correção' }}
-                </button>
-
-                <button
-                  type="button"
                   class="qualidade-botao qualidade-botao--principal"
-                  :disabled="enviando"
+                  :disabled="enviando || (detalhe.quarentena > 0 && !ciente)"
                   @click="publicar"
                 >
-                  {{
-                    enviando
-                      ? 'Enviando...'
-                      : `Publicar versão #${versao.numero}`
-                  }}
+                  {{ enviando ? 'Publicando...' : `Publicar versão #${versao.numero}` }}
                 </button>
               </div>
+
+              <p class="qualidade-ajuda" style="margin-top: 12px">
+                Publicar não se desfaz. Se o número estiver errado, o caminho é recalcular
+                e publicar uma versão nova — a atual deixa de ser a vigente, mas continua
+                registrada e consultável.
+              </p>
             </div>
           </section>
         </template>

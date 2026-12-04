@@ -39,7 +39,7 @@ public class ColetorDeFeicoes {
         this.json = json;
     }
 
-    public record Feicao(String camada, String identificador, String wkt,
+    public record Feicao(String camada, int linha, String identificador, String wkt,
                          Map<String, String> atributos) {
     }
 
@@ -116,6 +116,9 @@ public class ColetorDeFeicoes {
             String nome = arquivo.getFileName().toString();
             String extensao = extensao(nome);
             String camada = semExtensao(nome);
+            if (esquema == null || esquema.camada(camada).isEmpty()) {
+                continue;
+            }
             int resta = teto - feicoes.size();
             if (resta <= 0) {
                 completa = false;
@@ -156,13 +159,18 @@ public class ColetorDeFeicoes {
         if (dbf != null) {
             Charset codificacao = Codificacoes.doDbf(irmao(shp, "cpg"));
             try (InputStream f = Files.newInputStream(dbf)) {
-                registros = LeitorDbf.ler(f, codificacao, teto).registros();
+                var tabela = LeitorDbf.ler(f, codificacao, teto);
+                registros = tabela.registros();
+                if (!tabela.completa() || registros.size() != tabela.totalDeRegistros())
+                    throw new IllegalStateException("DBF incompleto ou com registros excluidos.");
             }
         }
 
         for (int i = 0; i < geometrias.size(); i++) {
-            Map<String, String> atributos = i < registros.size() ? registros.get(i) : Map.of();
-            saida.add(new Feicao(camada, identificador(atributos),
+            int linha = geometrias.get(i).numero();
+            if (linha < 1 || linha > registros.size()) throw new IllegalStateException("Indice SHP sem DBF correspondente.");
+            Map<String, String> atributos = registros.get(linha - 1);
+            saida.add(new Feicao(camada, linha, identificador(atributos),
                     geometrias.get(i).wkt(), atributos));
         }
     }
@@ -182,14 +190,14 @@ public class ColetorDeFeicoes {
         if (!feicoes.isArray()) {
             return;
         }
-        for (int i = 0; i < feicoes.size() && saida.size() < teto; i++) {
+        for (int i = 0; i < feicoes.size() && i < teto; i++) {
             JsonNode f = feicoes.get(i);
             String wkt = LeitorGeometriaGeoJson.wkt(f.path("geometry"));
             if (wkt == null) {
                 continue;
             }
             var atributos = LeitorGeometriaGeoJson.propriedades(f);
-            saida.add(new Feicao(camada, identificador(atributos), wkt, atributos));
+            saida.add(new Feicao(camada, i + 1, identificador(atributos), wkt, atributos));
         }
     }
 
@@ -224,8 +232,10 @@ public class ColetorDeFeicoes {
         }
 
         int semCoordenada = 0;
+        int linha = 0;
         for (Map<String, String> registro : tabela.registros()) {
-            if (saida.size() >= teto) {
+            linha++;
+            if (linha > teto) {
                 break;
             }
             Double lon = Numeros.simples(coluna(registro, nomeLon.get())).orElse(null);
@@ -234,7 +244,7 @@ public class ColetorDeFeicoes {
                 semCoordenada++;
                 continue;
             }
-            saida.add(new Feicao(camada, identificador(registro),
+            saida.add(new Feicao(camada, linha, identificador(registro),
                     String.format(Locale.ROOT, "POINT (%.8f %.8f)", lon, lat), registro));
         }
 

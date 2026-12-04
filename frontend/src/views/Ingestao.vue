@@ -9,7 +9,7 @@ import {
 
 import BarraNavegacao from '../components/BarraNavegacao.vue'
 import FormularioEntradaDados from '../components/FormularioEntradaDados.vue'
-import SeletorMetodoEntrada from '../components/SeletorMetodoEntrada.vue'
+import { RouterLink } from 'vue-router'
 import ToastMensagem from '../components/ToastMensagem.vue'
 
 import {
@@ -45,7 +45,9 @@ const totalAceitos = () =>
   resultadosUpload().filter(item => item.aceito).length
 
 const totalRecusados = () =>
-  resultadosUpload().filter(item => !item.aceito).length
+  resultadosUpload().filter(item => !item.aceito && item.situacao !== 'DUPLICADO').length
+
+const totalDuplicados = () => resultadosUpload().filter(item => item.situacao === 'DUPLICADO').length
 
 watch(metodo, controle.limparResultado)
 
@@ -67,10 +69,12 @@ onBeforeUnmount(controle.destruir)
         </p>
       </header>
 
-      <SeletorMetodoEntrada
-        v-model="metodo"
-        :desabilitado="carregando"
-      />
+      <nav class="ingestao-metodos" aria-label="Métodos de entrada">
+        <div class="ingestao-metodo ingestao-metodo--ativo"><strong>↑ Upload manual</strong><span>Envie arquivos para a zona bruta</span></div>
+        <RouterLink class="ingestao-metodo" :to="{ name: 'ColetaPorApi' }"><strong>Coleta por API →</strong><span>Consulte fontes e colete dados externos</span></RouterLink>
+        <RouterLink class="ingestao-metodo" :to="{ name: 'Cadastros' }"><strong>Catálogo de dados →</strong><span>Gerencie fontes e conjuntos</span></RouterLink>
+      </nav>
+      <p v-if="falhou" class="ingestao-alerta" role="alert">Não foi possível carregar o catálogo. Verifique a conexão e tente novamente.</p>
 
       <button
         v-if="falhou"
@@ -107,7 +111,7 @@ onBeforeUnmount(controle.destruir)
         <template v-if="configuracao.metodo === 'upload'">
           <p>
             {{ totalAceitos() }} arquivo(s) recebido(s) e
-            {{ totalRecusados() }} recusado(s).
+            {{ totalDuplicados() }} duplicado(s) e {{ totalRecusados() }} recusado(s).
           </p>
 
           <dl>
@@ -127,6 +131,9 @@ onBeforeUnmount(controle.destruir)
             </div>
 
             <div>
+              <dt>Competência</dt><dd>{{ configuracao.competencia }}</dd>
+            </div>
+            <div>
               <dt>Total de arquivos</dt>
               <dd>{{ configuracao.arquivos?.length || 0 }}</dd>
             </div>
@@ -141,7 +148,8 @@ onBeforeUnmount(controle.destruir)
                 :key="item.arquivoId ?? indice"
               >
                 <span>
-                  {{ configuracao.arquivos?.[indice]?.name || 'Arquivo sem nome' }}
+                  {{ item.nomeArquivo || configuracao.arquivos?.[indice]?.name || 'Arquivo sem nome' }}
+                  <RouterLink v-if="item.arquivoId || item.arquivoExistenteId" :to="{ name: 'DetalheArquivoRecebido', params: { id: item.arquivoId || item.arquivoExistenteId } }">Arquivo #{{ item.arquivoId || item.arquivoExistenteId }} →</RouterLink>
                 </span>
 
                 <span
@@ -149,42 +157,14 @@ onBeforeUnmount(controle.destruir)
                     ? 'ingestao-status-aceito'
                     : 'ingestao-status-recusado'"
                 >
-                  {{ item.aceito ? 'Recebido' : 'Recusado' }}
+                  {{ item.situacao }} — {{ item.motivo }}
                 </span>
               </li>
             </ul>
           </div>
         </template>
 
-        <template v-else>
-          <p>
-            {{ resultado.importados }} item(ns) importado(s),
-            {{ resultado.jaRecebidos }} já recebido(s) e
-            {{ resultado.falhas }} falha(s).
-          </p>
 
-          <dl>
-            <div>
-              <dt>Método de entrada</dt>
-              <dd>API</dd>
-            </div>
-
-            <div>
-              <dt>Fonte</dt>
-              <dd>{{ fonteConfigurada?.nome }}</dd>
-            </div>
-
-            <div>
-              <dt>Conjunto</dt>
-              <dd>{{ conjuntoConfigurado?.nome }}</dd>
-            </div>
-
-            <div>
-              <dt>Total de itens</dt>
-              <dd>{{ resultado.total }}</dd>
-            </div>
-          </dl>
-        </template>
       </section>
     </main>
 

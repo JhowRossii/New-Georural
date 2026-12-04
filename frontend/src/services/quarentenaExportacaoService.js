@@ -1,3 +1,5 @@
+import { validarRodadaQuarentena } from './quarentenaService'
+
 function protegerCelula(valor) {
   let conteudo = String(valor ?? '')
 
@@ -67,13 +69,7 @@ export function exportarRegistrosQuarentena(
   registros,
   execucaoId,
 ) {
-  const id = String(execucaoId ?? '').trim()
-
-  if (!/^[1-9]\d*$/.test(id)) {
-    throw new Error(
-      'Selecione uma execução válida para exportar.',
-    )
-  }
+  const id = validarRodadaQuarentena(execucaoId)
 
   const csv = gerarCsvQuarentena(registros)
 

@@ -176,38 +176,107 @@ export function prepararDetalheEvento(evento) {
   ]
 }
 
+const ORDEM_ZONAS = ['BRUTA', 'QUARENTENA', 'TRATADA', 'PUBLICADA']
+
+// US#33. Nao existe /trajetoria-conjuntos. A trajetoria vem do proprio
+// arquivo: GET /api/v1/arquivos/{id} devolve "trajetoria", a lista de
+// movimentacoes entre zonas. As quatro zonas sao montadas aqui: as que
+// tem movimentacao viraram passagem, as outras ficam pendentes.
+function montarPassagens(trajetoria) {
+  const porZona = new Map()
+
+  for (const m of trajetoria ?? []) {
+    if (ORDEM_ZONAS.includes(m.zona)) porZona.set(m.zona, m)
+  }
+
+  const ultima = ORDEM_ZONAS.filter((z) => porZona.has(z)).at(-1)
+
+  return ORDEM_ZONAS.map((zona) => {
+    const m = porZona.get(zona)
+
+    if (!m) return { zona, status: 'pendente', quando: null, contagem: '', count: '', observacao: '', obs: '' }
+
+    const status = zona === 'QUARENTENA' ? 'ressalva' : zona === ultima ? 'atual' : 'done'
+
+    return {
+      zona,
+      status,
+      quando: m.ocorridoEm ?? null,
+      contagem: m.registros ?? '',
+      count: m.registros ?? '',
+      observacao: m.detalhe ?? '',
+      obs: m.detalhe ?? '',
+      responsavel: m.responsavel ?? '',
+    }
+  })
+}
+
 export const rastreabilidadeService = {
   async listarConjuntos({ signal } = {}) {
-    const { data } = await api.get(
-      '/api/trajetoria-conjuntos/resumo',
-      { signal },
-    )
+    const { data } = await api.get('/api/v1/conjuntos', { signal, params: { tamanho: 200 } })
+    const itens = Array.isArray(data?.itens) ? data.itens : data
 
-    if (!Array.isArray(data)) {
+    if (!Array.isArray(itens)) {
       throw new Error('A API retornou uma lista de conjuntos inválida.')
     }
 
-    return data.map(item => ({
+    return itens.map((item) => ({
       ...item,
       id: validarId(item.id),
-      nome: String(item.rotulo ?? ''),
+      nome: String(item.nome ?? item.rotulo ?? ''),
     }))
   },
 
   async consultarTrajetoria(conjuntoId, { signal } = {}) {
     const id = validarId(conjuntoId)
 
-    const { data } = await api.get(
-      `/api/trajetoria-conjuntos/${id}/arquivos-trajetoria`,
-      { signal },
+    const { data } = await api.get(`/api/v1/conjuntos/${id}/arquivos`, {
+      signal,
+      params: { tamanho: 50 },
+    })
+
+    const resumos = Array.isArray(data?.itens) ? data.itens : []
+
+    // Um detalhe por arquivo, com teto de 50: e onde mora a trajetoria.
+    const detalhes = await Promise.all(
+      resumos.map((resumo) =>
+        api.get(`/api/v1/arquivos/${resumo.id}`, { signal }).then((r) => r.data).catch(() => null),
+      ),
     )
 
-    const resposta = normalizarTrajetoria(data)
+    const arquivos = detalhes.filter(Boolean).map((detalhe) => {
+      const passagens = montarPassagens(detalhe.trajetoria)
 
-    if (resposta.conjuntoId !== id) {
-      throw new Error('A API retornou a trajetória de outro conjunto.')
+      return {
+        arquivoId: detalhe.id,
+        id: String(detalhe.id),
+        nome: detalhe.nomeOriginal,
+        conjuntoId: id,
+        conjuntoNome: detalhe.conjuntoNome ?? '',
+        zonaAtual: detalhe.zonaAtual ?? null,
+        competencia: detalhe.competencia ?? '',
+        passagens,
+        eventos: passagens
+          .filter((p) => p.quando != null)
+          .map((p) => ({
+            chave: `${detalhe.id}:${p.zona}`,
+            arquivoNome: detalhe.nomeOriginal,
+            zona: p.zona,
+            tipo: 'Passagem de zona',
+            status: NOMES_STATUS[p.status],
+            dataHora: p.quando,
+            descricao: p.observacao,
+            contagem: p.contagem,
+            titulo: `${p.zona} · ${NOMES_STATUS[p.status]}`,
+            dataFormatada: formatarData(p.quando),
+          })),
+      }
+    })
+
+    return {
+      conjuntoId: id,
+      conjuntoNome: arquivos[0]?.conjuntoNome ?? '',
+      arquivos,
     }
-
-    return resposta
   },
 }

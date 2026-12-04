@@ -17,5 +17,6 @@ public record RodadaResponse(
         String abertaPor,
         Instant abertaEm,
         Instant encerradaEm,
-        List<EtapaResponse> etapas) {
+        List<EtapaResponse> etapas,
+        boolean requerIndicador) {
 }

@@ -54,11 +54,9 @@ public class EtapaValidacao {
         Dados dados = carregar(rodada);
         var etapa = rodadas.iniciar(rodada, Etapa.VALIDACAO);
 
-        // Tipo sem esquema nao e falha: hoje APP e BIOMA estao assim,
-        // porque nao ha arquivo real delas em maos. A etapa encerra com
-        // ressalva dizendo isso, em vez de aprovar no vazio.
+        // Sem esquema nao ha autorizacao segura para tratar o arquivo.
         if (dados.esquema().isEmpty()) {
-            rodadas.concluir(etapa.getId(), SituacaoEtapa.COM_RESSALVA,
+            rodadas.concluir(etapa.getId(), SituacaoEtapa.FALHOU,
                     "O tipo " + dados.tipoCodigo() + " ainda nao tem esquema declarado, "
                     + "entao nao houve o que conferir. Nada foi aprovado nem reprovado.",
                     Map.of("validado", false, "motivo", "tipo sem tip_esquema"));
@@ -94,22 +92,15 @@ public class EtapaValidacao {
         int reprovados = registro.gravar(dados.execucaoId(), dados.arquivoId(), usuarioId,
                 resultado.reprovacoes(), esquema);
 
-        rodadas.concluir(etapa.getId(), situacao(resultado, reprovados),
-                mensagem(resultado, reprovados, ressalvaDaLeitura),
-                retrato(dados, amostras, resultado, reprovados, ressalvaDaLeitura));
+        boolean apto = Validacao.apto(resultado, amostras, esquema, ressalvaDaLeitura);
+        rodadas.concluir(etapa.getId(), apto
+                        ? (resultado.reprovacoes().isEmpty() ? SituacaoEtapa.CONCLUIDA : SituacaoEtapa.COM_RESSALVA)
+                        : SituacaoEtapa.FALHOU,
+                (apto ? "" : "Tratamento bloqueado: validacao incompleta ou estruturalmente invalida. ")
+                        + mensagem(resultado, reprovados, ressalvaDaLeitura),
+                retrato(dados, amostras, resultado, reprovados, ressalvaDaLeitura, apto));
 
         return rodadas.estado(rodada);
-    }
-
-    // CONCLUIDA so quando nada reprovou e nada ficou pela metade.
-    // COM_RESSALVA quando separou registro ou a leitura foi parcial: nos
-    // dois casos a etapa produziu resultado util e incompleto, e e para
-    // isso que esse estado existe.
-    private static SituacaoEtapa situacao(Validacao.Resultado resultado, int reprovados) {
-        if (reprovados == 0 && resultado.completo()) {
-            return SituacaoEtapa.CONCLUIDA;
-        }
-        return SituacaoEtapa.COM_RESSALVA;
     }
 
     private static String mensagem(Validacao.Resultado resultado, int reprovados, String ressalva) {
@@ -125,9 +116,13 @@ public class EtapaValidacao {
 
     private static Map<String, Object> retrato(Dados dados, List<Amostra> amostras,
                                                Validacao.Resultado resultado, int reprovados,
-                                               String ressalvaDaLeitura) {
+                                               String ressalvaDaLeitura, boolean apto) {
         var retrato = new LinkedHashMap<String, Object>();
         retrato.put("validado", true);
+        retrato.put("aptoParaTratamento", apto);
+        retrato.put("versaoSelecao", 2);
+        retrato.put("registrosReprovados", resultado.reprovacoes().stream()
+                .filter(r -> r.linha() != null).map(r -> List.of(r.camada(), r.linha())).distinct().count());
         retrato.put("arquivoId", dados.arquivoId());
         retrato.put("aprovados", resultado.aprovados());
         retrato.put("reprovados", reprovados);

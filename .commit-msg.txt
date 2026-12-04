@@ -1,0 +1,36 @@
+US#30, US#31 e consulta de auditoria no back; tres telas novas no front
+
+Backend
+  US#30 - saude, recursos, desempenho e erros da plataforma, em quatro
+  rotas sob /api/v1/monitoramento. Desempenho e erros vivem em memoria,
+  alimentados por um filtro e pelo TratadorDeErros: nenhuma tabela nova,
+  nenhuma escrita no caminho quente. Zeram no restart, que e o certo
+  para uma tela de "erros recentes".
+
+  US#31 - nove rotas sob /api/v1/usuarios. Toda escrita confere a
+  resposta contra o que foi pedido: id igual, status realmente
+  invertido, convite realmente pendente. Criar usuario fala com o
+  Keycloak primeiro, porque conta so no banco e conta que ninguem
+  consegue usar. Nao existe rota de excluir, e nao deve existir: a
+  AUDITORIA guarda usu_id e trilha que perde o responsavel nao audita.
+
+  Consulta de auditoria paginada, que faltava para a US#20.
+
+  SecurityConfig com regra por rota, incluindo ADMIN nas duas novas.
+  OrdemDasEtapas passa a exigir a ordem das etapas - era a divida 3.
+
+Frontend
+  Tres telas que nao existiam: baixar resultados (US#27), coleta por
+  API (US#29) e processar em lote (US#34), com as rotas e as entradas
+  de menu.
+
+  Os dezesseis services religados ao contrato /api/v1: nenhuma chamada
+  morta sobrou. O modal da auditoria foi reescrito - frase unica
+  dizendo quem fez o que e quando, nome de campo em portugues no lugar
+  da coluna do banco, e so os campos que mudaram.
+
+  A US#18 perdeu o grafico de composicao, que a API nao alimenta, e
+  separou valor de hectares. A conferencia perdeu o "devolver para
+  correcao": nao existe a rota e nao deve existir, porque publicacao e
+  imutavel. A tela da API passou a ler /v3/api-docs em vez de um
+  catalogo que nunca era preenchido.

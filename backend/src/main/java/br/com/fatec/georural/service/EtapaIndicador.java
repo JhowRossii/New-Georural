@@ -84,7 +84,7 @@ public class EtapaIndicador {
                 .orElseThrow(() -> new RegraDeNegocioException(
                         "A versao " + versaoId + " nao registra de qual rodada vieram os imoveis."));
 
-        var etapa = rodadas.iniciar(rodada, Etapa.PUBLICACAO);
+        var etapa = rodadas.iniciarPublicacao(rodada, versaoId);
         try {
             indicadores.publicar(versaoId, usuarioId);
             var publicada = indicadores.versao(versaoId).orElseThrow();

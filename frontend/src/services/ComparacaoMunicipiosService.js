@@ -135,7 +135,7 @@ export const comparacaoMunicipiosService = {
       const { data } = await api.get(
         `/api/v1/indicadores/${encodeURIComponent(sigla)}/municipios`,
         {
-          params: { versaoId: versaoId || undefined, ordenacao, faixas: qtdFaixas },
+          params: { versao: versaoId || undefined, ordenacao, faixas: qtdFaixas },
           timeout: 60000,
         },
       )

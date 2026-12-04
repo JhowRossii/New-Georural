@@ -28,10 +28,16 @@ public class PainelDaOperacao {
     // rodada que ja tenha falhado uma vez, mesmo depois de consertada.
     private static final String ULTIMAS = """
             WITH ultima AS (
-                SELECT exe_id, eta_nome, eta_situacao, eta_tentativa,
+                SELECT exe_id, eta_nome, eta_situacao, eta_tentativa, eta_resultado, eta_iniciada_em, eta_encerrada_em,
+                       CASE eta_nome WHEN 'INGESTAO' THEN 1 WHEN 'VALIDACAO' THEN 2 WHEN 'TRATAMENTO' THEN 3 WHEN 'CALCULO' THEN 4 WHEN 'QUALIDADE' THEN 5 WHEN 'PUBLICACAO' THEN 6 END AS ordem,
                        ROW_NUMBER() OVER (PARTITION BY exe_id, eta_nome
                                           ORDER BY eta_tentativa DESC) AS rn
                   FROM ETAPA_EXECUCAO),
+            ordenada AS (
+                SELECT u.*, LAG(eta_encerrada_em) OVER (PARTITION BY exe_id ORDER BY ordem) AS anterior_fim,
+                       LAG(JSON_VALUE(eta_resultado, '$.versaoId')) OVER (PARTITION BY exe_id ORDER BY ordem) AS anterior_versao,
+                       ROW_NUMBER() OVER (PARTITION BY exe_id ORDER BY ordem) AS posicao
+                  FROM ultima u WHERE rn = 1),
             estado AS (
                 SELECT exe_id,
                        COUNT(*) AS etapas,
@@ -39,8 +45,16 @@ public class PainelDaOperacao {
                        SUM(CASE WHEN eta_situacao = 'EM_ANDAMENTO' THEN 1 ELSE 0 END) AS andando,
                        SUM(CASE WHEN eta_situacao = 'COM_RESSALVA' THEN 1 ELSE 0 END) AS ressalva,
                        SUM(eta_tentativa) AS tentativas,
-                       MAX(eta_nome) KEEP (DENSE_RANK LAST ORDER BY eta_nome) AS etapa_atual
-                  FROM ultima WHERE rn = 1 GROUP BY exe_id)
+                       MAX(eta_nome) KEEP (DENSE_RANK LAST ORDER BY ordem) AS etapa_atual,
+                       SUM(CASE WHEN ordem <> posicao OR (ordem > 1 AND (anterior_fim IS NULL OR eta_iniciada_em < anterior_fim))
+                           OR (eta_situacao IN ('CONCLUIDA','COM_RESSALVA') AND ordem = 2 AND
+                               (NVL(JSON_VALUE(eta_resultado, '$.aptoParaTratamento'),'false') <> 'true' OR NVL(JSON_VALUE(eta_resultado, '$.versaoSelecao'),'0') <> '2'))
+                           OR (eta_situacao IN ('CONCLUIDA','COM_RESSALVA') AND ordem IN (5,6) AND
+                               (JSON_VALUE(eta_resultado, '$.versaoId') IS NULL OR anterior_versao IS NULL OR JSON_VALUE(eta_resultado, '$.versaoId') <> anterior_versao))
+                           OR (eta_situacao IN ('CONCLUIDA','COM_RESSALVA') AND ordem = 5 AND NVL(JSON_VALUE(eta_resultado, '$.aprovada'),'false') <> 'true')
+                           THEN 1 ELSE 0 END) AS inconsistente,
+                       SUM(CASE WHEN ordem = 6 AND eta_situacao = 'CONCLUIDA' THEN 1 ELSE 0 END) AS publicada
+                  FROM ordenada GROUP BY exe_id)
             """;
 
     private final JdbcTemplate jdbc;
@@ -88,13 +102,15 @@ public class PainelDaOperacao {
 
         List<RodadaResumo> todas = jdbc.query(ULTIMAS + """
                 SELECT e.exe_rodada, e.exe_aberta_em, e.exe_encerrada_em,
-                       c.con_id, c.con_nome,
+                       c.con_id, c.con_nome, t.tip_codigo,
                        a.arq_id, a.arq_nome_original, a.arq_competencia,
                        NVL(s.etapas, 0) AS etapas, NVL(s.falhou, 0) AS falhou,
                        NVL(s.andando, 0) AS andando, NVL(s.ressalva, 0) AS ressalva,
-                       NVL(s.tentativas, 0) AS tentativas, s.etapa_atual
+                       NVL(s.tentativas, 0) AS tentativas, s.etapa_atual,
+                       NVL(s.inconsistente, 0) AS inconsistente, NVL(s.publicada, 0) AS publicada
                   FROM EXECUCAO_PIPELINE e
                   JOIN CONJUNTO_DADOS c ON c.con_id = e.con_id
+                  JOIN TIPO_CONJUNTO t ON t.tip_id = c.tip_id
                   JOIN ARQUIVO_BRUTO a  ON a.arq_id = e.arq_id
                   LEFT JOIN estado s    ON s.exe_id = e.exe_id
                  WHERE 1 = 1
@@ -110,7 +126,7 @@ public class PainelDaOperacao {
                        .filter(x -> x.situacao().equals(situacao.trim().toUpperCase(Locale.ROOT)))
                        .toList();
 
-        int inicio = Math.min(p * t, filtradas.size());
+        int inicio = (int) Math.min((long) p * t, filtradas.size());
         int fim = Math.min(inicio + t, filtradas.size());
         int totalPaginas = (int) Math.ceil(filtradas.size() / (double) t);
 
@@ -119,10 +135,10 @@ public class PainelDaOperacao {
     }
 
     public ResumoOperacaoResponse resumo(Long conjuntoId, String de, String ate) {
-        List<RodadaResumo> todas = execucoes(conjuntoId, null, de, ate, 0, 200).itens();
-        var tudo = execucoes(conjuntoId, null, de, ate, 0, 1);
-        if (tudo.totalItens() > 200) {
-            todas = execucoes(conjuntoId, null, de, ate, 0, (int) tudo.totalItens()).itens();
+        var primeira = execucoes(conjuntoId, null, de, ate, 0, 200);
+        List<RodadaResumo> todas = new ArrayList<>(primeira.itens());
+        for (int pagina = 1; pagina < primeira.totalPaginas(); pagina++) {
+            todas.addAll(execucoes(conjuntoId, null, de, ate, pagina, 200).itens());
         }
 
         Map<String, Integer> contagem = new LinkedHashMap<>();
@@ -179,16 +195,18 @@ public class PainelDaOperacao {
         int etapas = rs.getInt("etapas");
 
         String situacao;
-        if (etapas == 0) {
-            situacao = "SEM_ETAPA";
-        } else if (andando > 0) {
-            situacao = "EM_ANDAMENTO";
+        if (rs.getInt("inconsistente") > 0) {
+            situacao = "INCONSISTENTE";
         } else if (falhou > 0) {
             situacao = "FALHOU";
-        } else if (ressalva > 0) {
-            situacao = "COM_RESSALVA";
+        } else if (andando > 0) {
+            situacao = "EM_ANDAMENTO";
+        } else if (etapas == 6 && rs.getInt("publicada") == 1) {
+            situacao = ressalva > 0 ? "COM_RESSALVA" : "CONCLUIDA";
+        } else if (rs.getTimestamp("exe_encerrada_em") != null) {
+            situacao = "INCONSISTENTE";
         } else {
-            situacao = "CONCLUIDA";
+            situacao = "PENDENTE";
         }
 
         Instant abertaEm = instante(rs, "exe_aberta_em");

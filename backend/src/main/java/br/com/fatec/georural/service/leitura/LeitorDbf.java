@@ -63,7 +63,14 @@ public final class LeitorDbf {
         }
 
         byte[] descritores = conteudo.readNBytes(tamanhoDoCabecalho - TAMANHO_DO_CABECALHO);
+        if (descritores.length != tamanhoDoCabecalho - TAMANHO_DO_CABECALHO
+                || descritores[descritores.length - 1] != FIM_DOS_DESCRITORES) {
+            throw new IOException("Descritores DBF truncados ou invalidos.");
+        }
         List<Campo> campos = campos(descritores, codificacao);
+        if (1 + campos.stream().mapToInt(Campo::tamanho).sum() != tamanhoDoRegistro) {
+            throw new IOException("Tamanho dos campos DBF diverge do tamanho do registro.");
+        }
         if (campos.isEmpty()) {
             throw new IOException("O DBF nao declara nenhum campo.");
         }
@@ -75,7 +82,7 @@ public final class LeitorDbf {
         while (lidos < total) {
             byte[] linha = conteudo.readNBytes(tamanhoDoRegistro);
             if (linha.length < tamanhoDoRegistro) {
-                break;
+                throw new IOException("Registro DBF truncado.");
             }
             lidos++;
 

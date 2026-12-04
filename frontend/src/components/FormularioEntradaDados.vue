@@ -1,7 +1,8 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import ConsultaApiIngestao from './ConsultaApiIngestao.vue'
+import { competenciaValida } from '../services/ingestaoService'
+
 
 const props = defineProps({
   fontes: {
@@ -44,6 +45,7 @@ const fonteId = ref('')
 const conjuntoId = ref('')
 const formato = ref('')
 const abrangencia = ref('')
+const competencia = ref('')
 const arquivos = ref([])
 const inputArquivo = ref(null)
 const arrastando = ref(false)
@@ -82,7 +84,7 @@ const bloqueado = computed(() =>
 )
 
 const fontesDisponiveis = computed(() =>
-  props.fontes.filter(fonte => fonte.ativo === true),
+  props.fontes.filter(fonte => fonte.ativa === true),
 )
 
 const fonteSelecionada = computed(() =>
@@ -95,13 +97,13 @@ const conjuntosDisponiveis = computed(() => {
   if (!fonteSelecionada.value) return []
 
   return props.conjuntos.filter(conjunto =>
-    conjunto.ativo === true &&
+    conjunto.situacao === 'ATIVO' &&
     String(conjunto.fonteId) ===
       String(fonteSelecionada.value.id) &&
     (
       metodo.value === 'api'
-        ? conjunto.api === true
-        : conjunto.upload === true
+        ? ['API', 'AMBOS'].includes(conjunto.formaEntrada)
+        : ['UPLOAD', 'AMBOS'].includes(conjunto.formaEntrada)
     ),
   )
 })
@@ -142,7 +144,7 @@ const podeContinuar = computed(() => {
     return itensApi.value.length > 0
   }
 
-  return Boolean(formato.value && arquivos.value.length)
+  return Boolean(formato.value && arquivos.value.length && competenciaValida(competencia.value))
 })
 
 function formatarTamanho(bytes) {
@@ -375,6 +377,7 @@ function configurar() {
     ...(metodo.value === 'upload'
       ? {
           formato: formato.value,
+          competencia: competencia.value.trim(),
           abrangencia: abrangencia.value.trim(),
           arquivos: [...arquivos.value],
         }
@@ -493,6 +496,18 @@ function configurar() {
         </div>
 
         <div v-show="metodo === 'upload'">
+          <div class="entrada-grade">
+            <div class="entrada-campo">
+              <label for="entrada-competencia">Competência *</label>
+              <input id="entrada-competencia" v-model="competencia" type="text" required maxlength="7" placeholder="Ex.: 2026-11" :disabled="metodo !== 'upload'" />
+              <p class="entrada-ajuda">Informe o ano (AAAA) ou ano e mês (AAAA-MM) dos dados.</p>
+              <p v-if="competencia && !competenciaValida(competencia)" class="entrada-erro">Competência inválida.</p>
+            </div>
+            <div class="entrada-campo entrada-contexto" v-if="conjuntoSelecionado">
+              <strong>Destino: zona bruta</strong>
+              <p class="entrada-ajuda">{{ conjuntoSelecionado.nome }} · {{ conjuntoSelecionado.cobertura }}</p>
+            </div>
+          </div>
           <div class="entrada-grade">
             <div class="entrada-campo">
               <label for="entrada-formato">
@@ -661,14 +676,6 @@ function configurar() {
           </div>
         </div>
 
-        <ConsultaApiIngestao
-          v-if="metodo === 'api'"
-          :conjunto-id="conjuntoSelecionado?.id ?? null"
-          :desabilitado="bloqueado"
-          @consultado="receberConsultaApi"
-          @selecionar="receberSelecaoApi"
-          @erro="emit('erro', $event)"
-        />
 
         <footer class="entrada-rodape">
           <button

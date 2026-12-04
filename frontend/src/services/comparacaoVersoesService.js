@@ -2,6 +2,15 @@ import api from './api'
 
 export const rotulosComparacao = {
   IGUAL: 'Igual',
+  ALTEROU: 'Alterado',
+  ENTROU: 'Apenas em B',
+  SAIU: 'Apenas em A',
+  AMBIGUO: 'Ambíguo',
+  SO_EM_A: 'Apenas em A',
+  SO_EM_B: 'Apenas em B',
+  COMPETENCIA: 'Competência',
+  SEM_EXPLICACAO_NA_LINHAGEM: 'Sem explicação na linhagem',
+  NADA_MUDOU: 'Nada mudou',
   ALTERADO: 'Alterado',
   APENAS_EM_A: 'Apenas em A',
   APENAS_EM_B: 'Apenas em B',
@@ -33,9 +42,10 @@ export function mensagemErroComparacao(erro) {
 export function criarComparacaoVersoesService(cliente = api) {
   return {
     async listarVersoes({ signal } = {}) {
-      const { data } = await cliente.get('/api/versoes', { signal })
-      if (!Array.isArray(data)) throw new Error('Lista de versões inválida.')
-      return data.filter((v) => v.dataPublicacao && ['VIGENTE', 'ANTERIOR'].includes(v.situacao))
+      const { data } = await cliente.get('/api/v1/versoes', { signal })
+      const itens = Array.isArray(data?.itens) ? data.itens : data
+      if (!Array.isArray(itens)) throw new Error('Lista de versões inválida.')
+      return itens.filter((v) => v.publicadaEm && v.situacao === 'PUBLICADA')
     },
     async comparar(
       { indicador, versaoA, versaoB, apenasAlterados = false, pagina = 0, tamanho = 20 },
@@ -53,19 +63,21 @@ export function criarComparacaoVersoesService(cliente = api) {
         tamanho > 200
       )
         throw new Error('Paginação inválida.')
-      const { data } = await cliente.get('/api/v1/linhagem/comparacao', {
+      const { data } = await cliente.get('/api/v1/versoes/comparar', {
         signal,
-        params: { indicador, versaoA, versaoB, apenasAlterados, pagina, tamanho },
+        params: { a: versaoA, b: versaoB },
       })
-      if (!data?.resumo || !Array.isArray(data.imoveis?.itens) || !data.versaoA || !data.versaoB)
+      if (!data?.resumo || !Array.isArray(data.imoveis) || !data.a || !data.b)
         throw new Error('Resposta da comparação inválida.')
-      if (
-        String(data.versaoA.versaoId) !== String(versaoA) ||
-        String(data.versaoB.versaoId) !== String(versaoB) ||
-        data.indicador?.sigla !== indicador
-      )
+      if (String(data.a.id) !== String(versaoA) || String(data.b.id) !== String(versaoB) ||
+          data.a.indicador !== indicador || data.b.indicador !== indicador)
         throw new Error('A comparação retornada não corresponde à seleção.')
-      return data
+      const itens = data.imoveis.filter(i => !apenasAlterados || i.situacao !== 'IGUAL')
+      const totalPaginas = Math.ceil(itens.length / tamanho)
+      const atual = Math.min(pagina, Math.max(0, totalPaginas - 1))
+      return { ...data, imoveis: { itens: itens.slice(atual * tamanho, (atual + 1) * tamanho),
+        totalItens: itens.length, totalPaginas, pagina: atual, primeira: atual === 0,
+        ultima: atual + 1 >= totalPaginas } }
     },
   }
 }

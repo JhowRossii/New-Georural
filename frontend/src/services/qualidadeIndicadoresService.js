@@ -1,8 +1,9 @@
 import api from './api'
 
 const ROTAS = {
-  lista: '/api/qualidade/indicadores',
-  resultados: (versaoId) => `/api/qualidade/indicadores/versoes/${versaoId}`,
+  versoes: '/api/v1/versoes',
+  qualidade: (versaoId) => `/api/v1/versoes/${versaoId}/qualidade`,
+  resultados: (versaoId) => `/api/v1/versoes/${versaoId}/resultados`,
 }
 
 export function requisicaoIndicadoresCancelada(erro) {
@@ -60,86 +61,93 @@ async function executar(operacao) {
   }
 }
 
-function calcularDetalheVersao(versaoItem, indicadoresPublicados, resultadosImoveis) {
-  const aprovadas = Number(versaoItem.aprovadas ?? 0)
-  const rejeitadas = Number(versaoItem.rejeitadas ?? 0)
-  const recebidas = Number(versaoItem.recebidas ?? aprovadas + rejeitadas)
+// A conferencia agora le duas rotas por versao:
+//   GET /api/v1/versoes/{id}/qualidade   -> o veredito e as regras
+//   GET /api/v1/versoes/{id}/resultados  -> as linhas calculadas
+//
+// "Indicadores publicados com conformes/nao conformes" nao existe mais:
+// aquilo era conformidade por imovel, que a API nova nao devolve.
+//
+// A leitura e tolerante de proposito -- o QualidadeResponse nao foi
+// conferido contra a API no ar, e campo faltando nao pode derrubar a
+// tela inteira com "relatorio invalido".
+function numeroOuZero(valor) {
+  const n = Number(valor)
+  return Number.isFinite(n) ? n : 0
+}
 
-  const percentual = recebidas > 0 ? Math.round((aprovadas / recebidas) * 100) : 100
+function calcularDetalheVersao(versaoItem, qualidade, resultados) {
+  const q = qualidade ?? {}
+  const regras = Array.isArray(q.regras) ? q.regras : []
+  const falharam = regras.filter((r) => r?.aprovada === false)
+  const temBloqueio = falharam.some((r) => r.severidade === 'BLOQUEIA')
 
-  const indicadoresDaVersao = indicadoresPublicados.filter(
-    (ind) => String(ind.versaoId) === String(versaoItem.id),
-  )
+  const recebidas = numeroOuZero(q.totalRegistros ?? versaoItem.registros)
+  const entraram = numeroOuZero(q.registrosValidos)
+  const quarentena = numeroOuZero(q.registrosEmQuarentena ?? q.registrosInvalidos)
+  const percentual = recebidas > 0 ? Math.round((entraram / recebidas) * 100) : 100
 
-  const blocos = indicadoresDaVersao.map((ind) => {
-    const bom = Number(ind.conformes ?? ind.aprovados ?? 0)
-    const ruim = Number(ind.naoConformes ?? ind.reprovados ?? 0)
-    const total = bom + ruim
-    const pctBom = total > 0 ? Math.round((bom / total) * 100) : 0
+  const conclusao = temBloqueio
+    ? { classe: 'erro', texto: 'Bloqueada por regras' }
+    : q.aprovado === true
+      ? { classe: 'sucesso', texto: 'Pronta para publicar' }
+      : { classe: 'aviso', texto: 'Atenção na conferência' }
 
-    return {
-      titulo: ind.nome || ind.indicador || 'Indicador',
-      vazio: total === 0,
-      total,
-      pctBom,
-      bom: { rotulo: 'Conformes', valor: bom },
-      ruim: { rotulo: 'Não conformes', valor: ruim },
-      comparacao: ind.comparacao ?? null,
-    }
-  })
-
-  const regrasQueFalharam = Array.isArray(versaoItem.regrasQueFalharam)
-    ? versaoItem.regrasQueFalharam
-    : []
-
-  const temBloqueio = regrasQueFalharam.some((r) => r.severidade === 'BLOQUEIA')
-
-  const conclusao = versaoItem.conclusao ?? {
-    classe: temBloqueio ? 'erro' : rejeitadas > 0 ? 'aviso' : 'sucesso',
-    texto: temBloqueio
-      ? 'Bloqueada por regras'
-      : rejeitadas > 0
-        ? 'Atenção na quarentena'
-        : 'Pronta para publicar',
-  }
-
+  // Os "blocos" eram composicao por situacao do imovel, que a API nova
+  // nao devolve. Lista vazia esconde a secao inteira na tela, em vez de
+  // desenhar barra sem dado -- as regras ja aparecem logo abaixo.
+  const blocos = []
   return {
     conclusao,
     recebidas,
-    entraram: aprovadas,
-    quarentena: rejeitadas,
-    imoveisCalculados: resultadosImoveis.length > 0 ? resultadosImoveis.length : null,
+    entraram,
+    quarentena,
+    imoveisCalculados: resultados.length > 0 ? resultados.length : null,
     percentual,
     percentualTexto: percentual.toLocaleString('pt-BR'),
     blocos,
-    regrasQueFalharam,
-    motivos: Array.isArray(versaoItem.motivos) ? versaoItem.motivos : [],
+    regrasQueFalharam: falharam.map((r) => ({
+      nomeRegra: r.nomeRegra ?? r.nome ?? 'Regra',
+      severidade: r.severidade ?? '',
+      tipo: r.tipo ?? '',
+      quantidade: numeroOuZero(r.registrosAfetados),
+      registrosAfetados: numeroOuZero(r.registrosAfetados),
+    })),
+    motivos: Array.isArray(q.motivosReprovacao) ? q.motivosReprovacao : [],
   }
 }
 
 export const qualidadeIndicadoresService = {
+  // "Lista de indicadores publicados" virou a lista de versoes: cada
+  // versao e de um indicador so.
   listar(indicador, { signal } = {}) {
-    return executar(async () =>
-      validarLista(await obter(ROTAS.lista, { indicador: indicador || 'TODOS' }, signal)),
-    )
+    return executar(async () => {
+      const dados = await obter(ROTAS.versoes, undefined, signal)
+      const itens = validarLista(Array.isArray(dados?.itens) ? dados.itens : dados)
+      const sigla = indicador && indicador !== 'TODOS' ? String(indicador).toUpperCase() : ''
+      return itens.filter((v) => !sigla || String(v.indicador ?? '').toUpperCase() === sigla)
+    })
   },
 
   resultados(versaoId, indicador, { signal } = {}) {
-    return executar(async () =>
-      validarLista(
-        await obter(ROTAS.resultados(versaoId), { indicador: indicador || 'TODOS' }, signal),
-      ),
-    )
+    return executar(async () => {
+      const dados = await obter(ROTAS.resultados(versaoId), undefined, signal)
+      return validarLista(Array.isArray(dados?.itens) ? dados.itens : dados)
+    })
+  },
+
+  qualidade(versaoId, { signal } = {}) {
+    return executar(async () => obter(ROTAS.qualidade(versaoId), undefined, signal))
   },
 
   carregarDetalhe(versaoItem, { signal } = {}) {
     return executar(async () => {
-      const [indicadoresPublicados, resultadosImoveis] = await Promise.all([
-        this.listar('TODOS', { signal }),
+      const [qualidade, resultados] = await Promise.all([
+        this.qualidade(versaoItem.id, { signal }).catch(() => null),
         this.resultados(versaoItem.id, 'TODOS', { signal }).catch(() => []),
       ])
 
-      return calcularDetalheVersao(versaoItem, indicadoresPublicados, resultadosImoveis)
+      return calcularDetalheVersao(versaoItem, qualidade, resultados)
     })
   },
 }
